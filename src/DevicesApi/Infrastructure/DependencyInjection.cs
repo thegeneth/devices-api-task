@@ -10,14 +10,22 @@ public static class DependencyInjection
 
     public static IServiceCollection AddPersistence(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString(ConnectionStringName)
-            ?? throw new InvalidOperationException($"Connection string '{ConnectionStringName}' is not configured.");
+        var connectionString = configuration.GetConnectionString(ConnectionStringName);
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            // Fail fast: never fall back to a default (and possibly insecure) database.
+            throw new InvalidOperationException(
+                $"Connection string '{ConnectionStringName}' is not configured. Set ConnectionStrings__{ConnectionStringName}.");
+        }
 
-        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(
-            connectionString,
-            npgsql => npgsql.EnableRetryOnFailure(maxRetryCount: 3)));
+        // No EF retrying execution strategy: it is incompatible with the explicit transactions used for
+        // idempotency, and safe client retries are provided by Idempotency-Key / If-Match instead.
+        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 
         services.AddScoped<IDeviceRepository, DeviceRepository>();
+        services.AddScoped<IIdempotencyStore, IdempotencyStore>();
+        services.AddOptions<IdempotencyOptions>().BindConfiguration(IdempotencyOptions.SectionName);
+        services.AddHostedService<IdempotencyCleanupService>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<AppDbContext>("database", tags: ["ready"]);

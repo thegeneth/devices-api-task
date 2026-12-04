@@ -1,6 +1,9 @@
 namespace DevicesApi.Domain;
 
-/// <summary>Conversion between <see cref="DeviceState"/> and its public (kebab-case) representation.</summary>
+/// <summary>
+/// Canonical public names of <see cref="DeviceState"/> values. The same names are used in JSON bodies,
+/// query strings and the database, so there is exactly one textual representation of a state.
+/// </summary>
 public static class DeviceStateNames
 {
     public const string Available = "available";
@@ -18,25 +21,30 @@ public static class DeviceStateNames
     };
 
     /// <summary>
-    /// Parses a state name. Accepts the canonical names (<c>in-use</c>) as well as the
-    /// enum member names (<c>InUse</c>, <c>in_use</c>), case-insensitively. Numeric values are rejected.
+    /// Parses a canonical state name (case-insensitive). Anything else, including enum member names,
+    /// numbers and comma-separated lists, is rejected.
     /// </summary>
     public static bool TryParse(string? value, out DeviceState state)
     {
-        state = default;
-        if (string.IsNullOrWhiteSpace(value))
+        switch (value?.Trim().ToLowerInvariant())
         {
-            return false;
+            case Available:
+                state = DeviceState.Available;
+                return true;
+            case InUse:
+                state = DeviceState.InUse;
+                return true;
+            case Inactive:
+                state = DeviceState.Inactive;
+                return true;
+            default:
+                state = default;
+                return false;
         }
-
-        var normalized = value.Trim().Replace("-", string.Empty, StringComparison.Ordinal)
-            .Replace("_", string.Empty, StringComparison.Ordinal);
-
-        if (normalized.Length == 0 || !char.IsLetter(normalized[0]))
-        {
-            return false;
-        }
-
-        return Enum.TryParse(normalized, ignoreCase: true, out state) && Enum.IsDefined(state);
     }
+
+    public static DeviceState Parse(string value) =>
+        TryParse(value, out var state)
+            ? state
+            : throw new FormatException($"'{value}' is not a valid device state.");
 }

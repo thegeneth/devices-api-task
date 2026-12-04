@@ -15,14 +15,14 @@ public sealed class CreateDeviceRequestValidator : AbstractValidator<CreateDevic
     }
 }
 
-/// <summary>Input validation for full updates: every field must be present.</summary>
+/// <summary>Input validation for full updates: name, brand and state must be present.</summary>
 public sealed class UpdateDeviceRequestValidator : AbstractValidator<UpdateDeviceRequest>
 {
     public UpdateDeviceRequestValidator()
     {
         RuleFor(x => x.Name).RequiredText(Device.NameMaxLength);
         RuleFor(x => x.Brand).RequiredText(Device.BrandMaxLength);
-        RuleFor(x => x.State).NotNull().WithMessage("'State' is required for a full update.").IsInEnum();
+        RuleFor(x => x.State).NotNull().WithMessage("'{PropertyName}' is required for a full update.").IsInEnum();
     }
 }
 
@@ -33,7 +33,7 @@ public sealed class PatchDeviceRequestValidator : AbstractValidator<PatchDeviceR
     {
         RuleFor(x => x)
             .Must(x => x.Name is not null || x.Brand is not null || x.State is not null)
-            .WithName("Body")
+            .OverridePropertyName("body")
             .WithMessage("At least one of 'name', 'brand' or 'state' must be provided.");
 
         RuleFor(x => x.Name).RequiredText(Device.NameMaxLength).When(x => x.Name is not null);
@@ -42,14 +42,18 @@ public sealed class PatchDeviceRequestValidator : AbstractValidator<PatchDeviceR
     }
 }
 
-/// <summary>Validation for list query parameters.</summary>
-public sealed class DeviceQueryValidator : AbstractValidator<DeviceQuery>
+/// <summary>Validation for the list endpoint's query string.</summary>
+public sealed class DeviceListRequestValidator : AbstractValidator<DeviceListRequest>
 {
-    public DeviceQueryValidator()
+    public DeviceListRequestValidator()
     {
-        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.Page).InclusiveBetween(1, DeviceQuery.MaxPage);
         RuleFor(x => x.PageSize).InclusiveBetween(1, DeviceQuery.MaxPageSize);
         RuleFor(x => x.Brand).MaximumLength(Device.BrandMaxLength);
+        RuleFor(x => x.State)
+            .Must(s => DeviceStateNames.TryParse(s, out _))
+            .When(x => x.State is not null)
+            .WithMessage($"'{{PropertyValue}}' is not a valid state. Allowed values: {string.Join(", ", DeviceStateNames.All)}.");
     }
 }
 

@@ -9,3 +9,5 @@
 tests/
 *.md
 docker-compose*.yml
+.env
+.env.*

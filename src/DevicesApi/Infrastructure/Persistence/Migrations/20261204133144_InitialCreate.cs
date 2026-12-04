@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -51,6 +51,9 @@ namespace DevicesApi.Infrastructure.Persistence.Migrations
         {
             migrationBuilder.DropTable(
                 name: "devices");
+
+            // EF does not drop collations it created through a database annotation.
+            migrationBuilder.Sql("DROP COLLATION IF EXISTS case_insensitive;");
         }
     }
 }

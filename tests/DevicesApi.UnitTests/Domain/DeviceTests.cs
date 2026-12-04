@@ -5,6 +5,7 @@ namespace DevicesApi.UnitTests.Domain;
 public class DeviceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 1, 15, 10, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Later = Now.AddHours(1);
 
     private static Device NewDevice(DeviceState state = DeviceState.Available) =>
         Device.Create("Pixel 9", "Google", state, Now);
@@ -72,7 +73,7 @@ public class DeviceTests
     {
         var device = NewDevice(current);
 
-        device.Update("Galaxy S25", "Samsung", DeviceState.InUse);
+        device.Update("Galaxy S25", "Samsung", DeviceState.InUse, Later);
 
         device.Name.ShouldBe("Galaxy S25");
         device.Brand.ShouldBe("Samsung");
@@ -84,7 +85,7 @@ public class DeviceTests
     {
         var device = NewDevice();
 
-        device.Update("Other", "Brand", DeviceState.Inactive);
+        device.Update("Other", "Brand", DeviceState.Inactive, Later);
 
         device.CreationTime.ShouldBe(Now);
     }
@@ -94,7 +95,7 @@ public class DeviceTests
     {
         var device = NewDevice(DeviceState.InUse);
 
-        Should.Throw<DeviceInUseException>(() => device.Update("Renamed", "Google", DeviceState.InUse))
+        Should.Throw<DeviceInUseException>(() => device.Update("Renamed", "Google", DeviceState.InUse, Later))
             .Message.ShouldContain("name");
         device.Name.ShouldBe("Pixel 9");
     }
@@ -104,7 +105,7 @@ public class DeviceTests
     {
         var device = NewDevice(DeviceState.InUse);
 
-        Should.Throw<DeviceInUseException>(() => device.Update("Pixel 9", "Other", DeviceState.InUse))
+        Should.Throw<DeviceInUseException>(() => device.Update("Pixel 9", "Other", DeviceState.InUse, Later))
             .Message.ShouldContain("brand");
         device.Brand.ShouldBe("Google");
     }
@@ -114,7 +115,7 @@ public class DeviceTests
     {
         var device = NewDevice(DeviceState.InUse);
 
-        Should.Throw<DeviceInUseException>(() => device.Update("Renamed", "Google", DeviceState.Available));
+        Should.Throw<DeviceInUseException>(() => device.Update("Renamed", "Google", DeviceState.Available, Later));
         device.State.ShouldBe(DeviceState.InUse);
     }
 
@@ -123,7 +124,7 @@ public class DeviceTests
     {
         var device = NewDevice(DeviceState.InUse);
 
-        device.Update(" Pixel 9 ", "Google", DeviceState.Available);
+        device.Update(" Pixel 9 ", "Google", DeviceState.Available, Later);
 
         device.State.ShouldBe(DeviceState.Available);
     }
@@ -133,7 +134,7 @@ public class DeviceTests
     {
         var device = NewDevice(DeviceState.InUse);
 
-        Should.Throw<DeviceInUseException>(() => device.Update("PIXEL 9", "Google", DeviceState.InUse));
+        Should.Throw<DeviceInUseException>(() => device.Update("PIXEL 9", "Google", DeviceState.InUse, Later));
     }
 
     [Fact]
@@ -148,5 +149,65 @@ public class DeviceTests
     public void EnsureCanBeDeleted_allows_devices_not_in_use(DeviceState state)
     {
         Should.NotThrow(() => NewDevice(state).EnsureCanBeDeleted());
+    }
+
+    [Fact]
+    public void Create_records_initial_state_and_sets_updated_at()
+    {
+        var device = NewDevice(DeviceState.InUse);
+
+        device.UpdatedAt.ShouldBe(Now);
+        device.PendingStateChanges.ShouldHaveSingleItem()
+            .ShouldBe(new DeviceStateChanged(device.Id, null, DeviceState.InUse, Now));
+    }
+
+    [Fact]
+    public void Update_records_state_transition_and_bumps_updated_at()
+    {
+        var device = NewDevice();
+        device.ClearPendingStateChanges();
+
+        device.Update("Pixel 9", "Google", DeviceState.InUse, Later).ShouldBeTrue();
+
+        device.UpdatedAt.ShouldBe(Later);
+        device.PendingStateChanges.ShouldHaveSingleItem()
+            .ShouldBe(new DeviceStateChanged(device.Id, DeviceState.Available, DeviceState.InUse, Later));
+    }
+
+    [Fact]
+    public void Update_with_identical_values_is_a_no_op()
+    {
+        var device = NewDevice(DeviceState.InUse);
+        device.ClearPendingStateChanges();
+
+        device.Update("Pixel 9", "Google", DeviceState.InUse, Later).ShouldBeFalse();
+
+        device.UpdatedAt.ShouldBe(Now);
+        device.PendingStateChanges.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Rename_without_state_change_records_no_transition()
+    {
+        var device = NewDevice();
+        device.ClearPendingStateChanges();
+
+        device.Update("Pixel 10", "Google", DeviceState.Available, Later);
+
+        device.PendingStateChanges.ShouldBeEmpty();
+        device.UpdatedAt.ShouldBe(Later);
+    }
+
+    [Fact]
+    public void Rule_violations_identify_the_rule()
+    {
+        var device = NewDevice(DeviceState.InUse);
+
+        Should.Throw<DeviceInUseException>(() => device.Update("X", "Google", DeviceState.InUse, Later)).Rule
+            .ShouldBe(DomainRule.NameLockedWhileInUse);
+        Should.Throw<DeviceInUseException>(() => device.Update("Pixel 9", "X", DeviceState.InUse, Later)).Rule
+            .ShouldBe(DomainRule.BrandLockedWhileInUse);
+        Should.Throw<DeviceInUseException>(device.EnsureCanBeDeleted).Rule
+            .ShouldBe(DomainRule.DeleteBlockedWhileInUse);
     }
 }

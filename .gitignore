@@ -50,3 +50,8 @@ Thumbs.db
 # Local
 appsettings.Local.json
 *.log
+
+# Environment files (may contain secrets)
+.env
+.env.*
+!.env.example

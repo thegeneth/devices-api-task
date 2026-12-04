@@ -1,4 +1,5 @@
 using DevicesApi.Application;
+using DevicesApi.Application.Exceptions;
 using DevicesApi.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -6,8 +7,11 @@ namespace DevicesApi.Infrastructure.Persistence;
 
 internal sealed class DeviceRepository(AppDbContext context) : IDeviceRepository
 {
-    public Task<Device?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+    public Task<Device?> GetForUpdateAsync(Guid id, CancellationToken cancellationToken) =>
         context.Devices.FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+
+    public Task<Device?> FindAsync(Guid id, CancellationToken cancellationToken) =>
+        context.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
 
     public async Task<(IReadOnlyList<Device> Items, int TotalCount)> ListAsync(
         string? brand,
@@ -30,24 +34,47 @@ internal sealed class DeviceRepository(AppDbContext context) : IDeviceRepository
         }
 
         var total = await query.CountAsync(cancellationToken);
-        if (total == 0)
+
+        // 64-bit arithmetic: (page - 1) * pageSize must never overflow into a negative OFFSET.
+        var offset = (long)(page - 1) * pageSize;
+        if (total == 0 || offset >= total)
         {
-            return ([], 0);
+            return ([], total);
         }
 
         var items = await query
             .OrderByDescending(d => d.CreationTime)
             .ThenByDescending(d => d.Id)
-            .Skip((page - 1) * pageSize)
+            .Skip((int)offset)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
         return (items, total);
     }
 
+    public async Task<IReadOnlyList<DeviceStateChanged>> GetStateHistoryAsync(Guid id, CancellationToken cancellationToken) =>
+        await context.DeviceStateHistory
+            .AsNoTracking()
+            .Where(h => h.DeviceId == id)
+            .OrderBy(h => h.ChangedAt)
+            .ThenBy(h => h.Id)
+            .Select(h => new DeviceStateChanged(h.DeviceId, h.FromState, h.ToState, h.ChangedAt))
+            .ToListAsync(cancellationToken);
+
     public void Add(Device device) => context.Devices.Add(device);
 
     public void Remove(Device device) => context.Devices.Remove(device);
 
-    public Task SaveChangesAsync(CancellationToken cancellationToken) => context.SaveChangesAsync(cancellationToken);
+    public async Task SaveChangesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            // Keep EF Core types out of the application/API layers.
+            throw new ConcurrencyConflictException(ex);
+        }
+    }
 }

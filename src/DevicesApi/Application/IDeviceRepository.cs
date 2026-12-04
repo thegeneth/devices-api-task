@@ -6,7 +6,10 @@ namespace DevicesApi.Application;
 public interface IDeviceRepository
 {
     /// <summary>Loads a tracked device so it can be modified and saved.</summary>
-    Task<Device?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
+    Task<Device?> GetForUpdateAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Loads a device for reading only (not tracked).</summary>
+    Task<Device?> FindAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>Returns one page of devices (read-only), newest first, plus the total match count.</summary>
     Task<(IReadOnlyList<Device> Items, int TotalCount)> ListAsync(
@@ -16,10 +19,14 @@ public interface IDeviceRepository
         int pageSize,
         CancellationToken cancellationToken);
 
+    /// <summary>Returns the state transitions of a device, oldest first.</summary>
+    Task<IReadOnlyList<DeviceStateChanged>> GetStateHistoryAsync(Guid id, CancellationToken cancellationToken);
+
     void Add(Device device);
 
     void Remove(Device device);
 
     /// <summary>Commits pending changes (unit of work).</summary>
+    /// <exception cref="Exceptions.ConcurrencyConflictException">The row changed since it was loaded.</exception>
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }

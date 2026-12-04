@@ -3,6 +3,8 @@ using System.Text.Json.Serialization;
 using DevicesApi.Api;
 using DevicesApi.Api.Endpoints;
 using DevicesApi.Api.ErrorHandling;
+using DevicesApi.Api.Http;
+using DevicesApi.Api.OpenApi;
 using DevicesApi.Application;
 using DevicesApi.Application.Validation;
 using DevicesApi.Infrastructure;
@@ -12,13 +14,19 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// --- Serialization: enums as kebab-case strings ("in-use"), numbers rejected.
+// --- Serialization: states as canonical strings ("in-use"); numbers and unknown properties rejected.
 builder.Services.ConfigureHttpJsonOptions(options =>
-    options.SerializerOptions.Converters.Add(
-        new JsonStringEnumConverter(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false)));
+{
+    options.SerializerOptions.Converters.Add(new DeviceStateJsonConverter());
+    options.SerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+});
 
 // Always surface binding errors (malformed JSON, bad enum values) as problem details.
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
+
+// Validation errors are keyed by the JSON (camelCase) property name the client actually sent.
+ValidatorOptions.Global.PropertyNameResolver = (_, member, _) =>
+    member is null ? null : JsonNamingPolicy.CamelCase.ConvertName(member.Name);
 
 // --- Error handling (RFC 9457 problem details).
 builder.Services.AddProblemDetails(options =>
@@ -28,28 +36,21 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 // --- Application & infrastructure.
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<ApiMetrics>();
 builder.Services.AddScoped<IDeviceService, DeviceService>();
 builder.Services.AddValidatorsFromAssemblyContaining<CreateDeviceRequestValidator>(includeInternalTypes: true);
+builder.Services.AddOptions<ConcurrencyOptions>().BindConfiguration(ConcurrencyOptions.SectionName);
 builder.Services.AddPersistence(builder.Configuration);
 
 // --- API documentation.
-builder.Services.AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
-{
-    document.Info.Title = "Devices API";
-    document.Info.Version = "v1";
-    document.Info.Description =
-        "REST API to persist and manage device resources. " +
-        "Business rules: creation time is immutable; name and brand cannot be updated while a device is in use; " +
-        "in-use devices cannot be deleted. Errors are returned as RFC 9457 problem details.";
-    return Task.CompletedTask;
-}));
+builder.Services.AddDevicesOpenApi();
 
 var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
-if (app.Configuration.GetValue("OpenApi:Enabled", defaultValue: true))
+if (app.Configuration.GetValue("OpenApi:Enabled", defaultValue: false))
 {
     app.MapOpenApi();                       // /openapi/v1.json
     app.MapScalarApiReference(options =>    // /scalar/v1

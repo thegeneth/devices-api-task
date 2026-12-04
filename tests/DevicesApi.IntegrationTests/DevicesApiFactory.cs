@@ -25,12 +25,43 @@ public sealed class DevicesApiFactory : WebApplicationFactory<Program>, IAsyncLi
     private string? _externalAdminConnectionString;
     private string _connectionString = string.Empty;
 
+    public string ConnectionString => _connectionString;
+
+    /// <summary>Connection string for a brand-new, empty database on the same server (caller drops it).</summary>
+    public async Task<string> CreateEmptyDatabaseAsync()
+    {
+        var name = $"devices_scratch_{Guid.NewGuid():N}";
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync();
+        await using (var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", connection))
+        {
+            await command.ExecuteNonQueryAsync();
+        }
+
+        return new NpgsqlConnectionStringBuilder(_connectionString) { Database = name }.ConnectionString;
+    }
+
+    public async Task DropDatabaseAsync(string connectionString)
+    {
+        var name = new NpgsqlConnectionStringBuilder(connectionString).Database;
+        NpgsqlConnection.ClearAllPools();
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private string AdminConnectionString =>
+        _externalAdminConnectionString
+        ?? new NpgsqlConnectionStringBuilder(_connectionString) { Database = "postgres" }.ConnectionString;
+
     public async Task InitializeAsync()
     {
         var external = Environment.GetEnvironmentVariable(ExternalConnectionStringVariable);
         if (!string.IsNullOrWhiteSpace(external))
         {
-            _externalAdminConnectionString = external;
+            // Always administer through the maintenance database, whatever database the variable names.
+            _externalAdminConnectionString = new NpgsqlConnectionStringBuilder(external) { Database = "postgres" }.ConnectionString;
             _externalDatabase = $"devices_it_{Guid.NewGuid():N}";
             _connectionString = new NpgsqlConnectionStringBuilder(external) { Database = _externalDatabase }.ConnectionString;
             return;
@@ -46,6 +77,7 @@ public sealed class DevicesApiFactory : WebApplicationFactory<Program>, IAsyncLi
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:DevicesDb", _connectionString);
         builder.UseSetting("Database:MigrateOnStartup", "true");
+        builder.UseSetting("OpenApi:Enabled", "true");
     }
 
     public new async Task DisposeAsync()
@@ -71,6 +103,7 @@ public sealed class DevicesApiFactory : WebApplicationFactory<Program>, IAsyncLi
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
+        options.UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip;
         return options;
     }
 }
@@ -81,7 +114,7 @@ public sealed class ApiTestGroup : ICollectionFixture<DevicesApiFactory>
     public const string Name = "api";
 }
 
-internal static class HttpExtensions
+public static class HttpExtensions
 {
     public static Task<T?> ReadAsAsync<T>(this HttpContent content) =>
         content.ReadFromJsonAsync<T>(DevicesApiFactory.Json);

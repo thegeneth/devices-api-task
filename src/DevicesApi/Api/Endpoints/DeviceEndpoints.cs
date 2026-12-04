@@ -1,8 +1,11 @@
+using System.ComponentModel;
+using DevicesApi.Api.Http;
 using DevicesApi.Application;
 using DevicesApi.Application.Contracts;
-using DevicesApi.Domain;
 using FluentValidation;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace DevicesApi.Api.Endpoints;
 
@@ -19,113 +22,209 @@ public static class DeviceEndpoints
         group.MapPost("/", CreateAsync)
             .WithName("CreateDevice")
             .WithSummary("Create a device")
-            .WithDescription("Creates a device. `state` is optional and defaults to `available`. The creation time is set by the server.")
-            .WithValidation<CreateDeviceRequest>();
+            .WithDescription(
+                "Creates a device. `state` is optional and defaults to `available`; `id` and `creationTime` are set by the server. " +
+                "Send an `Idempotency-Key` header to make retries safe: repeating the request with the same key and body returns " +
+                "the original response (with `Idempotent-Replayed: true`) instead of creating a duplicate; reusing a key with a " +
+                "different body returns 422. Keys are kept for 24 hours.")
+            .WithValidation<CreateDeviceRequest>()
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         group.MapGet("/", ListAsync)
             .WithName("ListDevices")
             .WithSummary("List devices")
             .WithDescription(
                 "Returns a page of devices ordered by creation time (newest first). " +
-                "Filter by `brand` (case-insensitive exact match) and/or `state` (`available`, `in-use`, `inactive`).");
+                "Filter by `brand` (case-insensitive exact match) and/or `state` (`available`, `in-use`, `inactive`). " +
+                "Without filters this returns all devices, page by page.")
+            .WithValidation<DeviceListRequest>();
 
         group.MapGet("/{id:guid}", GetByIdAsync)
             .WithName(GetByIdRouteName)
             .WithSummary("Get a device by id")
+            .WithDescription("Returns the device with an `ETag` header. Send it back in `If-None-Match` to get `304 Not Modified` when unchanged.")
+            .Produces(StatusCodes.Status304NotModified)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapGet("/{id:guid}/history", GetHistoryAsync)
+            .WithName("GetDeviceStateHistory")
+            .WithSummary("Get the state history of a device")
+            .WithDescription("Every state the device has been in, oldest first, starting with its initial state.")
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         group.MapPut("/{id:guid}", UpdateAsync)
             .WithName("UpdateDevice")
             .WithSummary("Fully update a device")
             .WithDescription(
-                "Replaces name, brand and state (all required). The creation time is immutable. " +
-                "Name and brand cannot change while the device is `in-use` (409).")
+                "Replaces name, brand and state (all required). The creation time is immutable: it may be sent back unchanged, " +
+                "any other value is rejected (400). Name and brand cannot change while the device is `in-use` (409). " +
+                "Send `If-Match` with the device's ETag to avoid overwriting someone else's change (412 on mismatch).")
             .WithValidation<UpdateDeviceRequest>()
-            .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .WithConditionalResponses();
 
         group.MapPatch("/{id:guid}", PatchAsync)
             .WithName("PatchDevice")
             .WithSummary("Partially update a device")
             .WithDescription(
                 "Updates only the supplied fields (null/omitted fields are unchanged). " +
-                "Name and brand cannot change while the device is `in-use` (409).")
+                "Name and brand cannot change while the device is `in-use` (409); the rule is evaluated against the state " +
+                "before the request, so release the device first, then rename it. Supports `If-Match` (412 on mismatch).")
             .WithValidation<PatchDeviceRequest>()
-            .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .WithConditionalResponses();
 
         group.MapDelete("/{id:guid}", DeleteAsync)
             .WithName("DeleteDevice")
             .WithSummary("Delete a device")
-            .WithDescription("Deletes a device. Devices that are `in-use` cannot be deleted (409).")
-            .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .WithDescription("Deletes a device. Devices that are `in-use` cannot be deleted (409). Supports `If-Match` (412 on mismatch).")
+            .WithConditionalResponses();
 
         return app;
     }
 
-    private static async Task<CreatedAtRoute<DeviceResponse>> CreateAsync(
+    private static async Task<Results<Created<DeviceResponse>, ProblemHttpResult>> CreateAsync(
         CreateDeviceRequest request,
+        [FromHeader(Name = IdempotencyKeys.HeaderName), Description("Optional client-generated key (e.g. a UUID) that makes the request safe to retry.")] string? idempotencyKey,
         IDeviceService service,
+        ApiMetrics metrics,
+        LinkGenerator links,
+        HttpContext http,
         CancellationToken cancellationToken)
     {
-        var device = await service.CreateAsync(request, cancellationToken);
-        return TypedResults.CreatedAtRoute(device, GetByIdRouteName, new { id = device.Id });
+        if (idempotencyKey is not null && !IdempotencyKeys.IsValid(idempotencyKey))
+        {
+            return BadHeader(IdempotencyKeys.HeaderName, $"Must be 1-{IdempotencyKeys.MaxLength} printable ASCII characters.");
+        }
+
+        var (device, replayed) = await service.CreateAsync(request, idempotencyKey, cancellationToken);
+
+        ETags.Set(http.Response, device.Version);
+        if (replayed)
+        {
+            http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
+            metrics.IdempotentReplay();
+        }
+
+        var location = links.GetPathByName(GetByIdRouteName, new { id = device.Id });
+        return TypedResults.Created(location, device);
     }
 
-    private static async Task<Results<Ok<PagedResult<DeviceResponse>>, ValidationProblem>> ListAsync(
+    private static async Task<Ok<PagedResult<DeviceResponse>>> ListAsync(
+        [AsParameters] DeviceListRequest request,
         IDeviceService service,
-        IValidator<DeviceQuery> validator,
-        CancellationToken cancellationToken,
-        string? brand = null,
-        string? state = null,
-        int page = 1,
-        int pageSize = DeviceQuery.DefaultPageSize)
+        CancellationToken cancellationToken) =>
+        TypedResults.Ok(await service.ListAsync(request.ToQuery(), cancellationToken));
+
+    private static async Task<Results<Ok<DeviceResponse>, StatusCodeHttpResult>> GetByIdAsync(
+        Guid id,
+        [FromHeader(Name = "If-None-Match"), Description("ETag from a previous response; 304 is returned if the device is unchanged.")] string? ifNoneMatch,
+        IDeviceService service,
+        HttpContext http,
+        CancellationToken cancellationToken)
     {
-        DeviceState? parsedState = null;
-        if (state is not null)
-        {
-            if (!DeviceStateNames.TryParse(state, out var value))
-            {
-                return TypedResults.ValidationProblem(new Dictionary<string, string[]>
-                {
-                    ["state"] = [$"'{state}' is not a valid state. Allowed values: {string.Join(", ", DeviceStateNames.All)}."],
-                });
-            }
+        var device = await service.GetByIdAsync(id, cancellationToken);
+        ETags.Set(http.Response, device.Version);
 
-            parsedState = value;
-        }
-
-        var query = new DeviceQuery(brand, parsedState, page, pageSize);
-        var validation = await validator.ValidateAsync(query, cancellationToken);
-        if (!validation.IsValid)
-        {
-            return TypedResults.ValidationProblem(validation.ToDictionary());
-        }
-
-        return TypedResults.Ok(await service.ListAsync(query, cancellationToken));
+        return ETags.IfNoneMatchHits(ifNoneMatch, device.Version)
+            ? TypedResults.StatusCode(StatusCodes.Status304NotModified)
+            : TypedResults.Ok(device);
     }
 
-    private static async Task<Ok<DeviceResponse>> GetByIdAsync(Guid id, IDeviceService service, CancellationToken cancellationToken) =>
-        TypedResults.Ok(await service.GetByIdAsync(id, cancellationToken));
+    private static async Task<Ok<IReadOnlyList<DeviceStateChangeResponse>>> GetHistoryAsync(
+        Guid id,
+        IDeviceService service,
+        CancellationToken cancellationToken) =>
+        TypedResults.Ok(await service.GetStateHistoryAsync(id, cancellationToken));
 
-    private static async Task<Ok<DeviceResponse>> UpdateAsync(
+    private static async Task<Results<Ok<DeviceResponse>, ProblemHttpResult>> UpdateAsync(
         Guid id,
         UpdateDeviceRequest request,
+        [FromHeader(Name = "If-Match"), Description("ETag of the version being replaced.")] string? ifMatch,
         IDeviceService service,
-        CancellationToken cancellationToken) =>
-        TypedResults.Ok(await service.UpdateAsync(id, request, cancellationToken));
+        IOptions<ConcurrencyOptions> concurrency,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetPrecondition(ifMatch, concurrency.Value, out var precondition, out var problem))
+        {
+            return problem;
+        }
 
-    private static async Task<Ok<DeviceResponse>> PatchAsync(
+        var device = await service.UpdateAsync(id, request, precondition, cancellationToken);
+        ETags.Set(http.Response, device.Version);
+        return TypedResults.Ok(device);
+    }
+
+    private static async Task<Results<Ok<DeviceResponse>, ProblemHttpResult>> PatchAsync(
         Guid id,
         PatchDeviceRequest request,
+        [FromHeader(Name = "If-Match"), Description("ETag of the version being modified.")] string? ifMatch,
         IDeviceService service,
-        CancellationToken cancellationToken) =>
-        TypedResults.Ok(await service.PatchAsync(id, request, cancellationToken));
-
-    private static async Task<NoContent> DeleteAsync(Guid id, IDeviceService service, CancellationToken cancellationToken)
+        IOptions<ConcurrencyOptions> concurrency,
+        HttpContext http,
+        CancellationToken cancellationToken)
     {
-        await service.DeleteAsync(id, cancellationToken);
+        if (!TryGetPrecondition(ifMatch, concurrency.Value, out var precondition, out var problem))
+        {
+            return problem;
+        }
+
+        var device = await service.PatchAsync(id, request, precondition, cancellationToken);
+        ETags.Set(http.Response, device.Version);
+        return TypedResults.Ok(device);
+    }
+
+    private static async Task<Results<NoContent, ProblemHttpResult>> DeleteAsync(
+        Guid id,
+        [FromHeader(Name = "If-Match"), Description("ETag of the version being deleted.")] string? ifMatch,
+        IDeviceService service,
+        IOptions<ConcurrencyOptions> concurrency,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetPrecondition(ifMatch, concurrency.Value, out var precondition, out var problem))
+        {
+            return problem;
+        }
+
+        await service.DeleteAsync(id, precondition, cancellationToken);
         return TypedResults.NoContent();
     }
+
+    private static bool TryGetPrecondition(
+        string? ifMatch,
+        ConcurrencyOptions options,
+        out VersionPrecondition? precondition,
+        out ProblemHttpResult problem)
+    {
+        problem = null!;
+        if (ifMatch is null && options.RequireIfMatch)
+        {
+            precondition = null;
+            problem = TypedResults.Problem(
+                statusCode: StatusCodes.Status428PreconditionRequired,
+                title: "Precondition required.",
+                detail: "Send the device's current ETag in the If-Match header.");
+            return false;
+        }
+
+        if (!ETags.TryParseIfMatch(ifMatch, out precondition))
+        {
+            problem = BadHeader("If-Match", "Must be '*' or a list of entity tags, e.g. \"42\".");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static ProblemHttpResult BadHeader(string header, string message) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Invalid request header.",
+            detail: $"{header}: {message}");
+
+    private static RouteHandlerBuilder WithConditionalResponses(this RouteHandlerBuilder builder) =>
+        builder
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status428PreconditionRequired);
 }
