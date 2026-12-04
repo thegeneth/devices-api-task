@@ -1,821 +1,1066 @@
 {
-    "openapi": "3.0.4",
-    "info": {
-        "title": "Devices API",
-        "description": "REST API to persist and manage device resources.\n\n**Domain rules:** creation time is immutable; name and brand cannot be updated while a device is `in-use`; in-use devices cannot be deleted (both return 409).\n\n**Safe retries:** `POST` accepts an `Idempotency-Key` header. `PUT`, `PATCH` and `DELETE` accept `If-Match` with the `ETag` returned by every read/write (412 when stale).\n\n**Errors** are RFC 9457 problem details (`application/problem+json`) with a `traceId`.",
-        "version": "v1"
-    },
-    "paths": {
-        "/api/v1/devices": {
-            "post": {
-                "tags": [
-                    "Devices"
-                ],
-                "summary": "Create a device",
-                "description": "Creates a device. `state` is optional and defaults to `available`; `id` and `creationTime` are set by the server. Send an `Idempotency-Key` header to make retries safe: repeating the request with the same key and body returns the original response (with `Idempotent-Replayed: true`) instead of creating a duplicate; reusing a key with a different body returns 422. Keys are kept for 24 hours.",
-                "operationId": "CreateDevice",
-                "parameters": [
-                    {
-                        "name": "Idempotency-Key",
-                        "in": "header",
-                        "description": "Optional client-generated key (e.g. a UUID) that makes the request safe to retry.",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/CreateDeviceRequest"
-                            }
-                        }
-                    },
-                    "required": true
-                },
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/DeviceResponse"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/HttpValidationProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "get": {
-                "tags": [
-                    "Devices"
-                ],
-                "summary": "List devices",
-                "description": "Returns a page of devices ordered by creation time (newest first). Filter by `brand` (case-insensitive exact match) and/or `state` (`available`, `in-use`, `inactive`). Without filters this returns all devices, page by page.",
-                "operationId": "ListDevices",
-                "parameters": [
-                    {
-                        "name": "brand",
-                        "in": "query",
-                        "description": "Case-insensitive exact brand match.",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    {
-                        "name": "state",
-                        "in": "query",
-                        "description": "One of `available`, `in-use`, `inactive`.",
-                        "schema": {
-                            "enum": [
-                                "available",
-                                "in-use",
-                                "inactive"
-                            ],
-                            "type": "string"
-                        }
-                    },
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "description": "1-based page number.",
-                        "schema": {
-                            "type": "integer",
-                            "format": "int32",
-                            "default": 1
-                        }
-                    },
-                    {
-                        "name": "pageSize",
-                        "in": "query",
-                        "description": "Page size (1-100).",
-                        "schema": {
-                            "type": "integer",
-                            "format": "int32",
-                            "default": 20
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/PagedResultOfDeviceResponse"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/HttpValidationProblemDetails"
-                                }
-                            }
-                        }
-                    }
-                }
+  "openapi": "3.0.4",
+  "info": {
+    "title": "Devices API",
+    "description": "REST API to persist and manage device resources.\n\n**Domain rules:** creation time is immutable; name and brand cannot be updated while a device is \u0060in-use\u0060; in-use devices cannot be deleted (both return 409).\n\n**Safe retries:** \u0060POST\u0060 accepts an \u0060Idempotency-Key\u0060 header. \u0060PUT\u0060, \u0060PATCH\u0060 and \u0060DELETE\u0060 accept \u0060If-Match\u0060 with the \u0060ETag\u0060 returned by every read/write (412 when stale).\n\n**Errors** are RFC 9457 problem details (\u0060application/problem\u002Bjson\u0060) with a \u0060traceId\u0060.",
+    "version": "v1"
+  },
+  "paths": {
+    "/api/v1/devices": {
+      "post": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Create a device",
+        "description": "Creates a device. \u0060state\u0060 is optional and defaults to \u0060available\u0060; \u0060id\u0060 and \u0060creationTime\u0060 are set by the server. Send an \u0060Idempotency-Key\u0060 header to make retries safe: repeating the request with the same key and body returns the original response (with \u0060Idempotent-Replayed: true\u0060) instead of creating a duplicate; reusing a key with a different body returns 422. Keys are kept for 24 hours.",
+        "operationId": "CreateDevice",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional client-generated key (e.g. a UUID) that makes the request safe to retry.",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]\u002B$",
+              "type": "string"
             }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDeviceRequest"
+              }
+            }
+          },
+          "required": true
         },
-        "/api/v1/devices/{id}": {
-            "get": {
-                "tags": [
-                    "Devices"
-                ],
-                "summary": "Get a device by id",
-                "description": "Returns the device with an `ETag` header. Send it back in `If-None-Match` to get `304 Not Modified` when unchanged.",
-                "operationId": "GetDeviceById",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string",
-                            "format": "uuid"
-                        }
-                    },
-                    {
-                        "name": "If-None-Match",
-                        "in": "header",
-                        "description": "ETag from a previous response; 304 is returned if the device is unchanged.",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/DeviceResponse"
-                                }
-                            }
-                        }
-                    },
-                    "304": {
-                        "description": "Not Modified"
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    }
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
-            },
-            "put": {
-                "tags": [
-                    "Devices"
-                ],
-                "summary": "Fully update a device",
-                "description": "Replaces name, brand and state (all required). The creation time is immutable: it may be sent back unchanged, any other value is rejected (400). Name and brand cannot change while the device is `in-use` (409). Send `If-Match` with the device's ETag to avoid overwriting someone else's change (412 on mismatch).",
-                "operationId": "UpdateDevice",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string",
-                            "format": "uuid"
-                        }
-                    },
-                    {
-                        "name": "If-Match",
-                        "in": "header",
-                        "description": "ETag of the version being replaced.",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/UpdateDeviceRequest"
-                            }
-                        }
-                    },
-                    "required": true
-                },
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/DeviceResponse"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/HttpValidationProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "412": {
-                        "description": "Precondition Failed",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "428": {
-                        "description": "Precondition Required",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "patch": {
-                "tags": [
-                    "Devices"
-                ],
-                "summary": "Partially update a device",
-                "description": "Updates only the supplied fields (null/omitted fields are unchanged). Name and brand cannot change while the device is `in-use` (409); the rule is evaluated against the state before the request, so release the device first, then rename it. Supports `If-Match` (412 on mismatch).",
-                "operationId": "PatchDevice",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string",
-                            "format": "uuid"
-                        }
-                    },
-                    {
-                        "name": "If-Match",
-                        "in": "header",
-                        "description": "ETag of the version being modified.",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/PatchDeviceRequest"
-                            }
-                        }
-                    },
-                    "required": true
-                },
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/DeviceResponse"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/HttpValidationProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "412": {
-                        "description": "Precondition Failed",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "428": {
-                        "description": "Precondition Required",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "tags": [
-                    "Devices"
-                ],
-                "summary": "Delete a device",
-                "description": "Deletes a device. Devices that are `in-use` cannot be deleted (409). Supports `If-Match` (412 on mismatch).",
-                "operationId": "DeleteDevice",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string",
-                            "format": "uuid"
-                        }
-                    },
-                    {
-                        "name": "If-Match",
-                        "in": "header",
-                        "description": "ETag of the version being deleted.",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "412": {
-                        "description": "Precondition Failed",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    },
-                    "428": {
-                        "description": "Precondition Required",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    }
-                }
+              }
             }
-        },
-        "/api/v1/devices/{id}/history": {
-            "get": {
-                "tags": [
-                    "Devices"
-                ],
-                "summary": "Get the state history of a device",
-                "description": "Every state the device has been in, oldest first, starting with its initial state.",
-                "operationId": "GetDeviceStateHistory",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string",
-                            "format": "uuid"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/components/schemas/DeviceStateChangeResponse"
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetails"
-                                }
-                            }
-                        }
-                    }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
+              }
             }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
         }
+      },
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "List devices",
+        "description": "Returns a page of devices ordered by creation time (newest first). Filter by \u0060brand\u0060 (case-insensitive exact match) and/or \u0060state\u0060 (\u0060available\u0060, \u0060in-use\u0060, \u0060inactive\u0060). Without filters this returns all devices, page by page.",
+        "operationId": "ListDevices",
+        "parameters": [
+          {
+            "name": "brand",
+            "in": "query",
+            "description": "Case-insensitive exact brand match.",
+            "schema": {
+              "maxLength": 100,
+              "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "One of \u0060available\u0060, \u0060in-use\u0060, \u0060inactive\u0060.",
+            "schema": {
+              "enum": [
+                "available",
+                "in-use",
+                "inactive"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "1-based page number.",
+            "schema": {
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "description": "Page size (1-100).",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagedResultOfDeviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "components": {
-        "schemas": {
-            "CreateDeviceRequest": {
-                "required": [
-                    "name",
-                    "brand"
-                ],
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "Device name (max 200 characters)."
-                    },
-                    "brand": {
-                        "type": "string",
-                        "description": "Device brand (max 100 characters)."
-                    },
-                    "state": {
-                        "enum": [
-                            "available",
-                            "in-use",
-                            "inactive"
-                        ],
-                        "type": "string",
-                        "default": null
-                    }
-                },
-                "additionalProperties": false
-            },
-            "DeviceResponse": {
-                "required": [
-                    "id",
-                    "name",
-                    "brand",
-                    "state",
-                    "creationTime",
-                    "updatedAt"
-                ],
-                "type": "object",
-                "properties": {
-                    "id": {
-                        "type": "string",
-                        "format": "uuid"
-                    },
-                    "name": {
-                        "type": "string"
-                    },
-                    "brand": {
-                        "type": "string"
-                    },
-                    "state": {
-                        "$ref": "#/components/schemas/DeviceState"
-                    },
-                    "creationTime": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    }
-                },
-                "additionalProperties": false
-            },
-            "DeviceState": {
-                "enum": [
-                    "available",
-                    "in-use",
-                    "inactive"
-                ],
+    "/api/v1/devices/{id}": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Get a device by id",
+        "description": "Returns the device with an \u0060ETag\u0060 header. Send it back in \u0060If-None-Match\u0060 to get \u0060304 Not Modified\u0060 when unchanged.",
+        "operationId": "GetDeviceById",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "ETag from a previous response; 304 is returned if the device is unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Fully update a device",
+        "description": "Replaces name, brand and state (all required). The creation time is immutable: it may be sent back unchanged, any other value is rejected (400). Name and brand cannot change while the device is \u0060in-use\u0060 (409). Send \u0060If-Match\u0060 with the device\u0027s ETag to avoid overwriting someone else\u0027s change (412 on mismatch).",
+        "operationId": "UpdateDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "ETag of the version being replaced.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Partially update a device",
+        "description": "Updates only the supplied fields (null/omitted fields are unchanged). Name and brand cannot change while the device is \u0060in-use\u0060 (409); the rule is evaluated against the state before the request, so release the device first, then rename it. Supports \u0060If-Match\u0060 (412 on mismatch).",
+        "operationId": "PatchDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "ETag of the version being modified.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Delete a device",
+        "description": "Deletes a device. Devices that are \u0060in-use\u0060 cannot be deleted (409). Supports \u0060If-Match\u0060 (412 on mismatch).",
+        "operationId": "DeleteDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "ETag of the version being deleted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/history": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Get the state history of a device",
+        "description": "Every state the device has been in, oldest first, starting with its initial state.",
+        "operationId": "GetDeviceStateHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceStateChangeResponse"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CreateDeviceRequest": {
+        "required": [
+          "name",
+          "brand"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$",
+            "type": "string",
+            "description": "Device name (max 200 characters)."
+          },
+          "brand": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$",
+            "type": "string",
+            "description": "Device brand (max 100 characters)."
+          },
+          "state": {
+            "enum": [
+              "available",
+              "in-use",
+              "inactive",
+              null
+            ],
+            "type": "string",
+            "default": null,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeviceResponse": {
+        "required": [
+          "id",
+          "name",
+          "brand",
+          "state",
+          "creationTime",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "brand": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeviceState"
+          },
+          "creationTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeviceState": {
+        "enum": [
+          "available",
+          "in-use",
+          "inactive"
+        ],
+        "type": "string"
+      },
+      "DeviceStateChangeResponse": {
+        "required": [
+          "fromState",
+          "toState",
+          "changedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "fromState": {
+            "$ref": "#/components/schemas/NullableOfDeviceState2"
+          },
+          "toState": {
+            "$ref": "#/components/schemas/DeviceState"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "HttpValidationProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "instance": {
+            "type": "string",
+            "nullable": true
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
                 "type": "string"
-            },
-            "DeviceStateChangeResponse": {
-                "required": [
-                    "fromState",
-                    "toState",
-                    "changedAt"
-                ],
-                "type": "object",
-                "properties": {
-                    "fromState": {
-                        "$ref": "#/components/schemas/NullableOfDeviceState2"
-                    },
-                    "toState": {
-                        "$ref": "#/components/schemas/DeviceState"
-                    },
-                    "changedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    }
-                },
-                "additionalProperties": false
-            },
-            "HttpValidationProblemDetails": {
-                "type": "object",
-                "properties": {
-                    "type": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "title": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "status": {
-                        "type": "integer",
-                        "format": "int32",
-                        "nullable": true
-                    },
-                    "detail": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "instance": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "errors": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "array",
-                            "items": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                },
-                "additionalProperties": false
-            },
-            "NullableOfDeviceState": {
-                "enum": [
-                    "available",
-                    "in-use",
-                    "inactive"
-                ],
-                "type": "string",
-                "description": "Device state."
-            },
-            "NullableOfDeviceState2": {
-                "enum": [
-                    "available",
-                    "in-use",
-                    "inactive"
-                ],
-                "type": "string",
-                "nullable": true
-            },
-            "PagedResultOfDeviceResponse": {
-                "required": [
-                    "items",
-                    "page",
-                    "pageSize",
-                    "totalCount"
-                ],
-                "type": "object",
-                "properties": {
-                    "items": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/DeviceResponse"
-                        }
-                    },
-                    "page": {
-                        "type": "integer",
-                        "format": "int32"
-                    },
-                    "pageSize": {
-                        "type": "integer",
-                        "format": "int32"
-                    },
-                    "totalCount": {
-                        "type": "integer",
-                        "format": "int32"
-                    },
-                    "totalPages": {
-                        "type": "integer",
-                        "format": "int32"
-                    }
-                },
-                "additionalProperties": false
-            },
-            "PatchDeviceRequest": {
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "New name (max 200 characters).",
-                        "default": null,
-                        "nullable": true
-                    },
-                    "brand": {
-                        "type": "string",
-                        "description": "New brand (max 100 characters).",
-                        "default": null,
-                        "nullable": true
-                    },
-                    "state": {
-                        "enum": [
-                            "available",
-                            "in-use",
-                            "inactive"
-                        ],
-                        "type": "string",
-                        "default": null
-                    },
-                    "id": {
-                        "type": "string",
-                        "description": "Read-only. Must match the stored value when sent.",
-                        "format": "uuid",
-                        "default": null,
-                        "nullable": true
-                    },
-                    "creationTime": {
-                        "type": "string",
-                        "description": "Read-only. Must match the stored value when sent.",
-                        "format": "date-time",
-                        "default": null,
-                        "nullable": true
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "description": "Read-only and ignored (maintained by the server).",
-                        "format": "date-time",
-                        "default": null,
-                        "nullable": true
-                    }
-                },
-                "additionalProperties": false
-            },
-            "ProblemDetails": {
-                "type": "object",
-                "properties": {
-                    "type": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "title": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "status": {
-                        "type": "integer",
-                        "format": "int32",
-                        "nullable": true
-                    },
-                    "detail": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "instance": {
-                        "type": "string",
-                        "nullable": true
-                    }
-                },
-                "additionalProperties": false
-            },
-            "UpdateDeviceRequest": {
-                "required": [
-                    "name",
-                    "brand",
-                    "state"
-                ],
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "Device name (max 200 characters)."
-                    },
-                    "brand": {
-                        "type": "string",
-                        "description": "Device brand (max 100 characters)."
-                    },
-                    "state": {
-                        "$ref": "#/components/schemas/NullableOfDeviceState"
-                    },
-                    "id": {
-                        "type": "string",
-                        "description": "Read-only. Accepted so a client can send back a fetched representation; must match the stored value.",
-                        "format": "uuid",
-                        "default": null,
-                        "nullable": true
-                    },
-                    "creationTime": {
-                        "type": "string",
-                        "description": "Read-only. Accepted so a client can send back a fetched representation; must match the stored value.",
-                        "format": "date-time",
-                        "default": null,
-                        "nullable": true
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "description": "Read-only and ignored (maintained by the server).",
-                        "format": "date-time",
-                        "default": null,
-                        "nullable": true
-                    }
-                },
-                "additionalProperties": false
+              }
             }
+          },
+          "traceId": {
+            "type": "string",
+            "description": "Correlates the error with server logs and traces."
+          }
         }
-    },
-    "tags": [
-        {
-            "name": "Devices"
+      },
+      "NullableOfDeviceState": {
+        "enum": [
+          "available",
+          "in-use",
+          "inactive"
+        ],
+        "type": "string",
+        "description": "Device state."
+      },
+      "NullableOfDeviceState2": {
+        "enum": [
+          "available",
+          "in-use",
+          "inactive",
+          null
+        ],
+        "type": "string",
+        "nullable": true
+      },
+      "PagedResultOfDeviceResponse": {
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "totalCount"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceResponse"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatchDeviceRequest": {
+        "minProperties": 1,
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$",
+            "type": "string",
+            "description": "New name (max 200 characters).",
+            "default": null,
+            "nullable": true
+          },
+          "brand": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$",
+            "type": "string",
+            "description": "New brand (max 100 characters).",
+            "default": null,
+            "nullable": true
+          },
+          "state": {
+            "enum": [
+              "available",
+              "in-use",
+              "inactive",
+              null
+            ],
+            "type": "string",
+            "default": null,
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "Read-only. Must match the stored value when sent.",
+            "format": "uuid",
+            "default": null,
+            "nullable": true,
+            "readOnly": true
+          },
+          "creationTime": {
+            "type": "string",
+            "description": "Read-only. Must match the stored value when sent.",
+            "format": "date-time",
+            "default": null,
+            "nullable": true,
+            "readOnly": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Read-only and ignored (maintained by the server).",
+            "format": "date-time",
+            "default": null,
+            "nullable": true,
+            "readOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "instance": {
+            "type": "string",
+            "nullable": true
+          },
+          "traceId": {
+            "type": "string",
+            "description": "Correlates the error with server logs and traces."
+          }
         }
-    ]
+      },
+      "UpdateDeviceRequest": {
+        "required": [
+          "name",
+          "brand",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$",
+            "type": "string",
+            "description": "Device name (max 200 characters)."
+          },
+          "brand": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$",
+            "type": "string",
+            "description": "Device brand (max 100 characters)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/NullableOfDeviceState"
+          },
+          "id": {
+            "type": "string",
+            "description": "Read-only. Accepted so a client can send back a fetched representation; must match the stored value.",
+            "format": "uuid",
+            "default": null,
+            "nullable": true,
+            "readOnly": true
+          },
+          "creationTime": {
+            "type": "string",
+            "description": "Read-only. Accepted so a client can send back a fetched representation; must match the stored value.",
+            "format": "date-time",
+            "default": null,
+            "nullable": true,
+            "readOnly": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Read-only and ignored (maintained by the server).",
+            "format": "date-time",
+            "default": null,
+            "nullable": true,
+            "readOnly": true
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Devices"
+    }
+  ]
 }

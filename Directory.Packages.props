@@ -12,6 +12,13 @@
       Remove this suppression when moving to .NET 10. See docs/security/report.md.
     -->
     <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-4625-4j76-fww9" />
+    <!--
+      GHSA-g94r-2vxg-569j (OpenTelemetry.Api < 1.15.3): excessive allocation when parsing baggage, B3 and
+      Jaeger propagation headers. B3/Jaeger propagators are not referenced, and the API installs a
+      W3C trace-context-only propagator, so the baggage parser never sees request input. Kestrel also
+      caps total request header size (32 KiB). Same upgrade constraint and removal plan as above.
+    -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-g94r-2vxg-569j" />
   </ItemGroup>
 
   <ItemGroup Label="API">

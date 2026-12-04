@@ -3,13 +3,14 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using OpenTelemetry.Context.Propagation;
 
 namespace DevicesApi.IntegrationTests;
 
 [Collection(ApiTestGroup.Name)]
 public class SecurityTests(DevicesApiFactory factory) : ApiTestBase(factory)
 {
-    private const string Key = "test-key-0123456789";
+    private const string Key = "test-key-0123456789"; // gitleaks:allow (test fixture, not a credential)
 
     private WebApplicationFactory<Program> WithApiKeys() =>
         Factory.WithWebHostBuilder(b => b
@@ -25,8 +26,27 @@ public class SecurityTests(DevicesApiFactory factory) : ApiTestBase(factory)
         response.Headers.GetValues("X-Content-Type-Options").ShouldBe(["nosniff"]);
         response.Headers.GetValues("X-Frame-Options").ShouldBe(["DENY"]);
         response.Headers.GetValues("Referrer-Policy").ShouldBe(["no-referrer"]);
+        response.Headers.GetValues("Cross-Origin-Resource-Policy").ShouldBe(["same-origin"]);
         response.Headers.GetValues("Content-Security-Policy").Single().ShouldContain("default-src 'none'");
         response.Headers.CacheControl!.NoCache.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("?brand=%00")]
+    [InlineData("?brand=a%1Bb")]
+    public async Task Control_characters_in_filters_are_rejected_not_500(string query)
+    {
+        (await Client.GetAsync(Url + query)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Theory]
+    [InlineData("""{ "name": "a\u0000b", "brand": "B" }""")]
+    [InlineData("""{ "name": "A", "brand": "\u001b[31m" }""")]
+    public async Task Control_characters_in_text_fields_are_rejected(string body)
+    {
+        var response = await Client.PostAsync(Url, new StringContent(body, Encoding.UTF8, "application/json"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -76,6 +96,19 @@ public class SecurityTests(DevicesApiFactory factory) : ApiTestBase(factory)
         using var misconfigured = Factory.WithWebHostBuilder(b => b.UseSetting("Authentication:Enabled", "true"));
 
         Should.Throw<Exception>(() => misconfigured.CreateClient()).ToString().ShouldContain("no API key hashes");
+    }
+
+    [Fact]
+    public async Task Telemetry_propagates_only_w3c_trace_context()
+    {
+        // The exporter endpoint is unreachable on purpose; exports fail silently in the background.
+        using var traced = Factory.WithWebHostBuilder(b => b.UseSetting("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9"));
+        var client = traced.CreateClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, Url);
+        request.Headers.Add("baggage", string.Join(',', Enumerable.Repeat("k=v", 2000)));
+
+        (await client.SendAsync(request)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        Propagators.DefaultTextMapPropagator.ShouldBeOfType<TraceContextPropagator>();
     }
 
     private static Task<HttpResponseMessage> SendWith(HttpClient client, string key)

@@ -130,6 +130,11 @@ public sealed class Device
             throw new DomainValidationException(propertyName, $"{propertyName} must not exceed {maxLength} characters.");
         }
 
+        if (trimmed.Any(char.IsControl))
+        {
+            throw new DomainValidationException(propertyName, $"{propertyName} must not contain control characters.");
+        }
+
         return trimmed;
     }
 

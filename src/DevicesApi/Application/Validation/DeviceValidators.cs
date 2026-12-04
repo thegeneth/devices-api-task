@@ -49,7 +49,7 @@ public sealed class DeviceListRequestValidator : AbstractValidator<DeviceListReq
     {
         RuleFor(x => x.Page).InclusiveBetween(1, DeviceQuery.MaxPage);
         RuleFor(x => x.PageSize).InclusiveBetween(1, DeviceQuery.MaxPageSize);
-        RuleFor(x => x.Brand).MaximumLength(Device.BrandMaxLength);
+        RuleFor(x => x.Brand).MaximumLength(Device.BrandMaxLength).NoControlCharacters();
         RuleFor(x => x.State)
             .Must(s => DeviceStateNames.TryParse(s, out _))
             .When(x => x.State is not null)
@@ -62,5 +62,11 @@ internal static class ValidationRules
     public static IRuleBuilderOptions<T, string?> RequiredText<T>(this IRuleBuilder<T, string?> rule, int maxLength) =>
         rule.Must(v => !string.IsNullOrWhiteSpace(v)).WithMessage("'{PropertyName}' is required.")
             .Must(v => v is null || v.Trim().Length <= maxLength)
-            .WithMessage($"'{{PropertyName}}' must not exceed {maxLength} characters.");
+            .WithMessage($"'{{PropertyName}}' must not exceed {maxLength} characters.")
+            .NoControlCharacters();
+
+    // Control characters are never meaningful in a name, and PostgreSQL rejects NUL in text outright.
+    public static IRuleBuilderOptions<T, string?> NoControlCharacters<T>(this IRuleBuilder<T, string?> rule) =>
+        rule.Must(v => v is null || !v.Any(char.IsControl))
+            .WithMessage("'{PropertyName}' must not contain control characters.");
 }

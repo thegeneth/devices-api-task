@@ -55,3 +55,6 @@ appsettings.Local.json
 .env
 .env.*
 !.env.example
+
+# Local scan and test reports
+artifacts/

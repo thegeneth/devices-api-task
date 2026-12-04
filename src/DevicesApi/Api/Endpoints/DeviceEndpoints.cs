@@ -32,6 +32,7 @@ public static class DeviceEndpoints
                 "the original response (with `Idempotent-Replayed: true`) instead of creating a duplicate; reusing a key with a " +
                 "different body returns 422. Keys are kept for 24 hours.")
             .WithValidation<CreateDeviceRequest>()
+            .WithJsonBodyLimits()
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         group.MapGet("/", ListAsync)
@@ -64,6 +65,7 @@ public static class DeviceEndpoints
                 "any other value is rejected (400). Name and brand cannot change while the device is `in-use` (409). " +
                 "Send `If-Match` with the device's ETag to avoid overwriting someone else's change (412 on mismatch).")
             .WithValidation<UpdateDeviceRequest>()
+            .WithJsonBodyLimits()
             .WithConditionalResponses();
 
         group.MapPatch("/{id:guid}", PatchAsync)
@@ -74,6 +76,7 @@ public static class DeviceEndpoints
                 "Name and brand cannot change while the device is `in-use` (409); the rule is evaluated against the state " +
                 "before the request, so release the device first, then rename it. Supports `If-Match` (412 on mismatch).")
             .WithValidation<PatchDeviceRequest>()
+            .WithJsonBodyLimits()
             .WithConditionalResponses();
 
         group.MapDelete("/{id:guid}", DeleteAsync)
@@ -224,6 +227,12 @@ public static class DeviceEndpoints
             statusCode: StatusCodes.Status400BadRequest,
             title: "Invalid request header.",
             detail: $"{header}: {message}");
+
+    // Bodies larger than the configured limit (413) or not JSON (415) are rejected before validation.
+    private static RouteHandlerBuilder WithJsonBodyLimits(this RouteHandlerBuilder builder) =>
+        builder
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status415UnsupportedMediaType);
 
     private static RouteHandlerBuilder WithConditionalResponses(this RouteHandlerBuilder builder) =>
         builder

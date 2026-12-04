@@ -43,6 +43,16 @@ public class DeviceTests
     }
 
     [Theory]
+    [InlineData("a\0b")]
+    [InlineData("tab\tinside")]
+    [InlineData("\u001b[31mred")]
+    public void Create_rejects_control_characters(string name)
+    {
+        Should.Throw<DomainValidationException>(() => Device.Create(name, "Brand", DeviceState.Available, Now))
+            .PropertyName.ShouldBe(nameof(Device.Name));
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]

@@ -1,5 +1,7 @@
 using DevicesApi.Application;
 using Npgsql;
+using OpenTelemetry;
+using OpenTelemetry.Context.Propagation;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -28,6 +30,10 @@ internal static class ObservabilityExtensions
         {
             throw new InvalidOperationException("OTLP disk retry is not supported (GHSA-4625-4j76-fww9). Unset OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY.");
         }
+
+        // W3C trace context only. The SDK default also parses the `baggage` header, whose parser allocates
+        // excessively on hostile input in OpenTelemetry.Api < 1.15.3 (GHSA-g94r-2vxg-569j). Baggage is not used.
+        Sdk.SetDefaultTextMapPropagator(new TraceContextPropagator());
 
         builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(

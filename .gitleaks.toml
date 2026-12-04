@@ -1,0 +1,8 @@
+# gitleaks configuration: default rules plus an allowlist for obvious test fixtures.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fixed API keys used only by integration tests"
+paths = ['''^tests/.*Tests\.cs$''']
+regexes = ['''test-key-[0-9]+''']
