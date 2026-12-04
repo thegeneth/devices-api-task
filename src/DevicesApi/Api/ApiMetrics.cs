@@ -12,6 +12,7 @@ public sealed class ApiMetrics
     private readonly Counter<long> _ruleViolations;
     private readonly Counter<long> _concurrencyConflicts;
     private readonly Counter<long> _idempotentReplays;
+    private IReadOnlyDictionary<DeviceState, int> _inventory = new Dictionary<DeviceState, int>();
 
     public ApiMetrics(IMeterFactory meterFactory)
     {
@@ -23,6 +24,11 @@ public sealed class ApiMetrics
             "devices.concurrency_conflicts", unit: "{conflict}", description: "Writes rejected because the device changed concurrently.");
         _idempotentReplays = meter.CreateCounter<long>(
             "devices.idempotent_replays", unit: "{replay}", description: "Create requests answered from a stored idempotent response.");
+        meter.CreateObservableGauge(
+            "devices.inventory",
+            () => _inventory.Select(kv => new Measurement<int>(kv.Value, new KeyValuePair<string, object?>("state", kv.Key.ToName()))),
+            unit: "{device}",
+            description: "Number of devices per state (refreshed periodically).");
     }
 
     public void RuleViolation(DomainRule rule) =>
@@ -31,4 +37,6 @@ public sealed class ApiMetrics
     public void ConcurrencyConflict() => _concurrencyConflicts.Add(1);
 
     public void IdempotentReplay() => _idempotentReplays.Add(1);
+
+    public void SetInventory(IReadOnlyDictionary<DeviceState, int> countsByState) => _inventory = countsByState;
 }

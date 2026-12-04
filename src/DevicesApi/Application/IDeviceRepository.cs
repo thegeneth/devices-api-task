@@ -22,6 +22,9 @@ public interface IDeviceRepository
     /// <summary>Returns the state transitions of a device, oldest first.</summary>
     Task<IReadOnlyList<DeviceStateChanged>> GetStateHistoryAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>Number of devices in each state (states with no devices are reported as 0).</summary>
+    Task<IReadOnlyDictionary<DeviceState, int>> CountByStateAsync(CancellationToken cancellationToken);
+
     void Add(Device device);
 
     void Remove(Device device);

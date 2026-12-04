@@ -1,0 +1,56 @@
+# Alerting rules for the Devices API. SLOs (see docs/operations/slo.md):
+#   availability: 99.9% of requests are not 5xx (30-day window)
+#   latency:      95% of requests complete in under 250 ms
+groups:
+  - name: devices-api-slo
+    rules:
+      - record: devices:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="otel-collector"}[5m]))
+      - record: devices:http_errors:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="otel-collector",http_response_status_code=~"5.."}[5m]))
+      - record: devices:http_requests:rate1h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="otel-collector"}[1h]))
+      - record: devices:http_errors:rate1h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="otel-collector",http_response_status_code=~"5.."}[1h]))
+
+      # Multi-window burn rate (Google SRE workbook): 14.4x burns 2% of the monthly budget in 1 hour.
+      - alert: DevicesApiErrorBudgetFastBurn
+        expr: |
+          (devices:http_errors:rate5m / devices:http_requests:rate5m) > (14.4 * 0.001)
+          and
+          (devices:http_errors:rate1h / devices:http_requests:rate1h) > (14.4 * 0.001)
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: Devices API is burning its error budget fast
+          description: More than 1.44% of requests failed with 5xx over the last 5 minutes and 1 hour.
+          runbook: docs/operations/runbook.md#high-5xx-rate
+
+      - alert: DevicesApiHighLatency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job="otel-collector"}[5m]))) > 0.25
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Devices API p95 latency above 250 ms
+          runbook: docs/operations/runbook.md#high-latency
+
+      - alert: DevicesApiNoTraffic
+        expr: absent(http_server_request_duration_seconds_count{job="otel-collector"}) or devices:http_requests:rate5m == 0
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: No telemetry received from the Devices API
+          runbook: docs/operations/runbook.md#api-down
+
+      - alert: DevicesApiConcurrencyConflictsSpike
+        expr: sum(rate(devices_concurrency_conflicts_total[5m])) > 5
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: Unusually many concurrent-modification conflicts (409/412)
+          runbook: docs/operations/runbook.md#conflict-spike

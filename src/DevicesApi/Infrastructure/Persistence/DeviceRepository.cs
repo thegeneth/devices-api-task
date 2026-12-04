@@ -61,6 +61,16 @@ internal sealed class DeviceRepository(AppDbContext context) : IDeviceRepository
             .Select(h => new DeviceStateChanged(h.DeviceId, h.FromState, h.ToState, h.ChangedAt))
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyDictionary<DeviceState, int>> CountByStateAsync(CancellationToken cancellationToken)
+    {
+        var counts = await context.Devices.AsNoTracking()
+            .GroupBy(d => d.State)
+            .Select(g => new { State = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.State, x => x.Count, cancellationToken);
+
+        return Enum.GetValues<DeviceState>().ToDictionary(s => s, s => counts.GetValueOrDefault(s));
+    }
+
     public void Add(Device device) => context.Devices.Add(device);
 
     public void Remove(Device device) => context.Devices.Remove(device);

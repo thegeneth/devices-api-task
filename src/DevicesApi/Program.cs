@@ -43,6 +43,9 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateDeviceRequestValidato
 builder.Services.AddOptions<ConcurrencyOptions>().BindConfiguration(ConcurrencyOptions.SectionName);
 builder.Services.AddPersistence(builder.Configuration);
 
+// --- Telemetry (OpenTelemetry over OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set).
+builder.AddObservability();
+
 // --- Running as one of many replicas: limits, timeouts, proxy headers, graceful shutdown.
 builder.AddTrafficManagement();
 
