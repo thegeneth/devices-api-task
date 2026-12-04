@@ -37,7 +37,7 @@ ENTRYPOINT ["./efbundle"]
 
 # ---- Runtime stage (default target) -----------------------------------------
 # Chiseled image: no shell or package manager, runs as non-root by default.
-FROM mcr.microsoft.com/dotnet/aspnet:9.0-noble-chiseled AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled AS runtime
 WORKDIR /app
 COPY --from=build /app .
 
