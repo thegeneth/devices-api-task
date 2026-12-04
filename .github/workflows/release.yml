@@ -63,7 +63,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
 
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/${{ env.OWNER_LC }}/${{ matrix.image }}
           subject-digest: ${{ steps.push.outputs.digest }}
