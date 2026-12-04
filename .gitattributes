@@ -1,0 +1,3 @@
+# Normalize line endings in the repository; shell scripts and Dockerfiles must stay LF.
+* text=auto eol=lf
+*.{png,jpg,ico} binary

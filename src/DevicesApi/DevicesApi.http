@@ -1,0 +1,46 @@
+# Sample requests (VS Code REST Client / Visual Studio / Rider).
+@baseUrl = http://localhost:8080
+@id = 00000000-0000-0000-0000-000000000000
+
+### Create a device
+POST {{baseUrl}}/api/v1/devices
+Content-Type: application/json
+
+{
+  "name": "iPhone 16",
+  "brand": "Apple",
+  "state": "available"
+}
+
+### Get a device
+GET {{baseUrl}}/api/v1/devices/{{id}}
+
+### List all devices (paged)
+GET {{baseUrl}}/api/v1/devices?page=1&pageSize=20
+
+### List by brand (case-insensitive)
+GET {{baseUrl}}/api/v1/devices?brand=apple
+
+### List by state
+GET {{baseUrl}}/api/v1/devices?state=in-use
+
+### Full update
+PUT {{baseUrl}}/api/v1/devices/{{id}}
+Content-Type: application/json
+
+{
+  "name": "iPhone 16 Pro",
+  "brand": "Apple",
+  "state": "in-use"
+}
+
+### Partial update
+PATCH {{baseUrl}}/api/v1/devices/{{id}}
+Content-Type: application/json
+
+{
+  "state": "available"
+}
+
+### Delete
+DELETE {{baseUrl}}/api/v1/devices/{{id}}

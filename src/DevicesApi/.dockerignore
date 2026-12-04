@@ -1,0 +1,12 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+*.md
+!README.md
+.git/
+.gitignore
+Dockerfile*
+docker-compose*
