@@ -7,6 +7,9 @@ Beyond the required operations it is built to run in production: domain rules en
 database, optimistic concurrency with ETags, idempotent creates, least-privilege database access, stateless
 replicas behind a load balancer, OpenTelemetry with a Grafana stack, and a documented security assessment.
 
+**Published documentation:** [thegeneth.github.io/devices-api-task](https://thegeneth.github.io/devices-api-task/) ·
+**Interactive API reference:** [Scalar UI](https://thegeneth.github.io/devices-api-task/reference/)
+
 - [Quick start](#quick-start)
 - [Using the API](#using-the-api)
 - [Domain rules](#domain-rules)
@@ -237,12 +240,15 @@ Database migrations: `dotnet tool restore`, then
 
 ## Documentation
 
+Published at **[thegeneth.github.io/devices-api-task](https://thegeneth.github.io/devices-api-task/)** (including the
+static [interactive API reference](https://thegeneth.github.io/devices-api-task/reference/)):
+
 - [Architecture](docs/architecture.md) and [decision records](docs/adr/index.md)
 - [Runbook](docs/operations/runbook.md), [SLOs](docs/operations/slo.md)
 - [Threat model](docs/security/threat-model.md), [security assessment](docs/security/report.md), [SECURITY.md](SECURITY.md)
 - [Performance](docs/performance.md), [engineering process](docs/engineering-process.md)
 
-The same pages build into a documentation site (`mkdocs.yml`; preview with
+The same pages build into the MkDocs Material site (`mkdocs.yml`; preview locally with
 `docker run --rm -p 8000:8000 -v "$PWD:/docs" squidfunk/mkdocs-material:9`).
 
 ## Future improvements
