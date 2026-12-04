@@ -21,7 +21,7 @@ x-api-environment: &api-environment
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     command: ["postgres", "-c", "max_connections=250"]
     environment:
       POSTGRES_USER: postgres
