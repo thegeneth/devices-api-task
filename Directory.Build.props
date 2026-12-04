@@ -2,6 +2,8 @@
   <!-- Settings shared by every project in the solution. -->
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
+    <!-- Release version (SemVer); see CHANGELOG.md. -->
+    <Version>1.0.0</Version>
     <LangVersion>13.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

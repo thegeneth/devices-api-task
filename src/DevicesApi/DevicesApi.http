@@ -2,9 +2,10 @@
 @baseUrl = http://localhost:8080
 @id = 00000000-0000-0000-0000-000000000000
 
-### Create a device
+### Create a device (repeat with the same key and body: same response, no duplicate)
 POST {{baseUrl}}/api/v1/devices
 Content-Type: application/json
+Idempotency-Key: sample-create-1
 
 {
   "name": "iPhone 16",
@@ -34,9 +35,10 @@ Content-Type: application/json
   "state": "in-use"
 }
 
-### Partial update
+### Partial update, only if the device is still at the version we read (412 otherwise)
 PATCH {{baseUrl}}/api/v1/devices/{{id}}
 Content-Type: application/json
+If-Match: "<etag from a previous response>"
 
 {
   "state": "available"
@@ -44,3 +46,6 @@ Content-Type: application/json
 
 ### Delete
 DELETE {{baseUrl}}/api/v1/devices/{{id}}
+
+### State history
+GET {{baseUrl}}/api/v1/devices/{{id}}/history

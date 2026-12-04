@@ -1,20 +1,23 @@
 # Devices API
 
 A REST API to persist and manage **device** resources, built with **.NET 9 / C# 13**, ASP.NET Core minimal APIs,
-EF Core and PostgreSQL.
+EF Core 9 and PostgreSQL 17.
+
+Beyond the required operations it is built to run in production: domain rules enforced in the aggregate *and* the
+database, optimistic concurrency with ETags, idempotent creates, least-privilege database access, stateless
+replicas behind a load balancer, OpenTelemetry with a Grafana stack, and a documented security assessment.
 
 - [Quick start](#quick-start)
-- [API](#api)
+- [Using the API](#using-the-api)
 - [Domain rules](#domain-rules)
 - [Architecture](#architecture)
 - [Testing](#testing)
+- [Running at scale and observability](#running-at-scale-and-observability)
 - [Configuration](#configuration)
-- [Design decisions](#design-decisions)
-- [Known limitations and future improvements](#known-limitations-and-future-improvements)
+- [Documentation](#documentation)
+- [Future improvements](#future-improvements)
 
 ## Quick start
-
-### Docker (recommended)
 
 Requirements: Docker with Compose v2.
 
@@ -24,49 +27,63 @@ docker compose up --build
 
 | URL | What |
 |-----|------|
-| http://localhost:8080/scalar/v1 | Interactive API reference (Scalar UI) |
-| http://localhost:8080/openapi/v1.json | OpenAPI 3 document |
-| http://localhost:8080/health/live | Liveness probe |
-| http://localhost:8080/health/ready | Readiness probe (checks the database) |
+| http://localhost:8080/scalar/v1 | Interactive API reference |
+| http://localhost:8080/openapi/v1.json | OpenAPI document (also committed: [`docs/openapi.json`](docs/openapi.json)) |
+| http://localhost:8080/health/ready | Readiness (database reachable) · `/health/live` for liveness |
 
-Compose starts PostgreSQL 17 and the API; the schema is created by EF Core migrations at startup.
-Stop with `docker compose down` (add `-v` to also delete the database volume).
+Compose starts PostgreSQL, runs the **migrator** (applies the schema as the owner role, then exits) and starts the
+API, which connects with a role that can only read and write rows. Ports are bound to `127.0.0.1`.
+Stop with `docker compose down` (`-v` also deletes the database volume). Development passwords can be overridden
+in a `.env` file (see [`.env.example`](.env.example)).
 
-### Locally with the .NET SDK
+### Without Docker for the API
 
-Requirements: .NET 9 SDK and a PostgreSQL server (12+ with ICU support, which the official images and installers have).
+Requirements: .NET 9 SDK and PostgreSQL (with ICU, as in the official images and installers).
 
 ```bash
-# Start only the database
-docker compose up -d postgres
-
-# Run the API (Development environment applies migrations automatically)
-dotnet run --project src/DevicesApi
+docker compose up -d postgres migrator     # or use your own server, see below
+dotnet run --project src/DevicesApi        # http://localhost:8080, Development environment
 ```
 
-The default connection string (`src/DevicesApi/appsettings.json`) points to `localhost:5432`. Override it with the
-`ConnectionStrings__DevicesDb` environment variable or user secrets.
+`appsettings.Development.json` points to `localhost:5432` as `devices_owner` and applies migrations at startup.
+Override with `ConnectionStrings__DevicesDb`.
 
-Sample requests: [`src/DevicesApi/DevicesApi.http`](src/DevicesApi/DevicesApi.http).
+## Using the API
 
-## API
-
-Base path: `/api/v1/devices`. The full contract is in the OpenAPI document (also committed at
-[`docs/openapi.json`](docs/openapi.json)).
+Base path `/api/v1/devices`. Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a
+`traceId` (the W3C trace id of the request).
 
 | Method | Path | Description | Success | Errors |
 |--------|------|-------------|---------|--------|
-| `POST` | `/api/v1/devices` | Create a device | `201` + `Location` | `400` |
-| `GET` | `/api/v1/devices/{id}` | Fetch a single device | `200` | `404` |
-| `GET` | `/api/v1/devices` | Fetch all devices (paged) | `200` | `400` |
-| `GET` | `/api/v1/devices?brand={brand}` | Fetch devices by brand (case-insensitive) | `200` | `400` |
-| `GET` | `/api/v1/devices?state={state}` | Fetch devices by state | `200` | `400` |
-| `PUT` | `/api/v1/devices/{id}` | Full update (name, brand and state required) | `200` | `400`, `404`, `409` |
-| `PATCH` | `/api/v1/devices/{id}` | Partial update (only supplied fields change) | `200` | `400`, `404`, `409` |
-| `DELETE` | `/api/v1/devices/{id}` | Delete a device | `204` | `404`, `409` |
+| `POST` | `/api/v1/devices` | Create (optional `Idempotency-Key`) | `201` + `Location`, `ETag` | `400` `413` `415` `422` |
+| `GET` | `/api/v1/devices` | List, filter by `brand` and/or `state`, paged | `200` | `400` |
+| `GET` | `/api/v1/devices/{id}` | Fetch one (`If-None-Match` supported) | `200` / `304` | `404` |
+| `PUT` | `/api/v1/devices/{id}` | Full update: `name`, `brand`, `state` required | `200` | `400` `404` `409` `412` `428` |
+| `PATCH` | `/api/v1/devices/{id}` | Partial update: only fields sent change | `200` | `400` `404` `409` `412` `428` |
+| `DELETE` | `/api/v1/devices/{id}` | Delete | `204` | `404` `409` `412` `428` |
+| `GET` | `/api/v1/devices/{id}/history` | State transitions of a device | `200` | `404` |
 
-`brand` and `state` can be combined. Paging: `page` (default `1`) and `pageSize` (default `20`, max `100`).
-Results are ordered by creation time, newest first.
+Every route can also return `429` (rate limit, with `Retry-After`) and, when API keys are enabled, `401`.
+
+```bash
+# Create (the key makes retries safe: same key + same body = same response, no duplicate)
+curl -i -X POST localhost:8080/api/v1/devices \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: 7d0c6c1e-create-1' \
+  -d '{"name":"iPhone 16","brand":"Apple"}'
+
+# Fetch by brand (case-insensitive) and state; paging with page/pageSize (max 100)
+curl 'localhost:8080/api/v1/devices?brand=apple&state=available&page=1&pageSize=20'
+
+# Mark it in use, only if nobody changed it since we read it
+curl -i -X PATCH localhost:8080/api/v1/devices/{id} \
+  -H 'Content-Type: application/json' -H 'If-Match: "<etag from the previous response>"' \
+  -d '{"state":"in-use"}'
+
+# Renaming it now is rejected: 409 with "rule": "name-locked-while-in-use"
+curl -i -X PATCH localhost:8080/api/v1/devices/{id} -H 'Content-Type: application/json' -d '{"name":"x"}'
+```
+
+More examples: [`src/DevicesApi/DevicesApi.http`](src/DevicesApi/DevicesApi.http).
 
 ### Representation
 
@@ -76,67 +93,69 @@ Results are ordered by creation time, newest first.
   "name": "iPhone 16",
   "brand": "Apple",
   "state": "in-use",
-  "creationTime": "2026-12-04T13:35:02.206478+00:00"
+  "creationTime": "2026-12-04T13:35:02.206478+00:00",
+  "updatedAt": "2026-12-04T13:40:11.903114+00:00"
 }
 ```
 
-- `state` is one of `available`, `in-use`, `inactive` (strings; numeric values are rejected).
-  On create it is optional and defaults to `available`.
-- `id` and `creationTime` are generated by the server. `creationTime` is UTC and is ignored if sent by a client.
-
-List responses are wrapped in a page envelope:
-
-```json
-{ "items": [ ... ], "page": 1, "pageSize": 20, "totalCount": 42, "totalPages": 3 }
-```
-
-### Errors
-
-All errors use [RFC 9457 problem details](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+json`)
-and include a `traceId` for log correlation.
-
-| Status | When |
-|--------|------|
-| `400` | Validation failure (with an `errors` map per field), malformed JSON, unknown `state` value, invalid paging |
-| `404` | Device does not exist |
-| `409` | Domain rule violated (device in use) or a concurrent modification was detected |
-| `500` | Unexpected error (details are logged, never returned) |
+- `state` is `available`, `in-use` or `inactive` (exact strings; numbers and other spellings are rejected).
+  Optional on create, defaults to `available`.
+- `id`, `creationTime` and `updatedAt` are set by the server. So that a client can send back what it read,
+  `PUT`/`PATCH` accept `id` and `creationTime` if unchanged (a different value is `400`) and ignore `updatedAt`.
+  Unknown JSON members are rejected.
+- Lists return `{ "items": [...], "page", "pageSize", "totalCount", "totalPages" }`, newest first.
 
 ## Domain rules
 
-| Rule | Where it is enforced |
-|------|----------------------|
-| Creation time cannot be updated | `Device.CreationTime` has no setter outside construction; no request contract contains it; EF Core is configured to throw if the column is ever modified |
-| Name and brand cannot be updated while the device is in use | `Device.Update` → `409 Conflict` |
-| In-use devices cannot be deleted | `Device.EnsureCanBeDeleted` → `409 Conflict` |
+| Rule | Enforced by | Result |
+|------|-------------|--------|
+| Creation time cannot be updated | Domain (no setter), EF Core (throws on change), database trigger (even raw SQL) | `400` if a different value is sent |
+| Name and brand cannot be updated while the device is in use | `Device.Update` | `409`, `rule: name-locked-while-in-use` / `brand-locked-while-in-use` |
+| In-use devices cannot be deleted | `Device.EnsureCanBeDeleted` | `409`, `rule: delete-blocked-while-in-use` |
+| Concurrent writes cannot overwrite each other | `xmin` row version, `If-Match` | `409` / `412` |
 
-Interpretation choices (documented because the specification leaves them open):
+Interpretation choices, since the specification leaves them open:
 
-- The "in use" rule is evaluated against the state the device has **before** the request. A single request cannot
-  release a device *and* rename it; release it first (`PATCH {"state":"available"}`), then rename it.
-- Sending the *current* name/brand of an in-use device is not a change and is accepted, so a client can `PUT` the
-  full representation back while only changing the state.
-- Moving a device *into* `in-use` while renaming it in the same request is allowed (it was not in use yet).
+- The in-use rule is checked against the state **before** the request: one request cannot release a device and
+  rename it. Release it first (`PATCH {"state":"available"}`), then rename it.
+- Sending the *current* name or brand of an in-use device is not a change, so a client can `PUT` back what it read
+  while only changing the state.
+- Moving a device *into* `in-use` and renaming it in the same request is allowed (it was not in use yet).
+
+Reasoning: [ADR 3](docs/adr/0003-domain-rules-in-aggregate-and-database.md).
 
 ## Architecture
 
-Single deployable, organized in layers with dependencies pointing inwards:
+One deployable with four layers; dependencies point inwards and are enforced by architecture tests.
 
 ```
 src/DevicesApi/
-├── Domain/            Device aggregate, DeviceState, domain exceptions (no framework dependencies)
-├── Application/       Use cases (DeviceService), contracts/DTOs, validators, repository abstraction
-├── Infrastructure/    EF Core DbContext, mappings, repository, migrations, DI registration
-├── Api/               Minimal API endpoints, validation filter, global exception handler
-└── Program.cs         Composition root
+├── Domain/           Device aggregate, states, rules, domain exceptions (no framework dependencies)
+├── Application/      DeviceService (use cases), contracts, validators, repository/idempotency abstractions
+├── Infrastructure/   EF Core DbContext and mappings, repository, idempotency store, migrations
+├── Api/              Endpoints, ETags, error handling, OpenAPI, traffic management, security, telemetry
+└── Program.cs        Composition root
 tests/
-├── DevicesApi.UnitTests/         Domain, service and validator tests (no I/O)
-└── DevicesApi.IntegrationTests/  Full HTTP pipeline against a real PostgreSQL database
+├── DevicesApi.UnitTests/         Domain, service, validators, architecture rules
+├── DevicesApi.IntegrationTests/  Full HTTP pipeline against real PostgreSQL
+└── load/                         k6 scenarios (smoke, load, consistency)
+deploy/                           PostgreSQL roles, nginx, observability configuration
+docs/                             Architecture, ADRs, operations, security, performance
 ```
 
-Patterns used: rich domain model (aggregate guards its invariants), repository + unit of work (EF `DbContext`),
-thin application service, request validation via an endpoint filter, centralized exception → problem details mapping,
-options/configuration binding, dependency injection, `TimeProvider` for testable time.
+Highlights (each has an [ADR](docs/adr/index.md)):
+
+- **PostgreSQL** with a case-insensitive ICU collation on `brand` (index-friendly case-insensitive lookups), states
+  stored as names with a `CHECK` constraint, UUIDv7 ids, a trigger that protects `creation_time`.
+- **Optimistic concurrency** on PostgreSQL's `xmin`, exposed as `ETag` / `If-Match` / `If-None-Match`.
+- **Idempotent creates**: `Idempotency-Key` stored in the same transaction as the device; concurrent duplicates
+  wait and replay, a different body with the same key is `422`.
+- **State history**: every transition is written to `device_state_history` in the same transaction.
+- **Migrations** shipped as an EF Core bundle in a separate image; the API role has no DDL rights. All migrations
+  are reversible and tested up and down.
+- **Strict contract**: FluentValidation, strict JSON, generated OpenAPI kept in sync by a snapshot test.
+
+More: [docs/architecture.md](docs/architecture.md).
 
 ## Testing
 
@@ -144,94 +163,91 @@ options/configuration binding, dependency injection, `TimeProvider` for testable
 dotnet test
 ```
 
-- **Unit tests** (60): domain rules, state parsing, service orchestration (NSubstitute), validators.
-- **Integration tests** (33): spin up the real application with `WebApplicationFactory` and exercise every endpoint
-  over HTTP against PostgreSQL, including error contracts, filters, paging, case-insensitive brand search,
-  optimistic concurrency, health checks and the OpenAPI document.
+- **Unit tests** (98): domain rules, state parsing, service orchestration, validators, architecture rules.
+- **Integration tests** (101): the real application over HTTP against PostgreSQL: every endpoint and error
+  contract, conditional requests, idempotency under 25 concurrent duplicates, database guards with raw SQL,
+  migrations rolled back and re-applied, security headers and API keys, rate limiting and limits, the OpenAPI
+  snapshot.
 
-Integration tests need a PostgreSQL server. By default they start a disposable `postgres:17-alpine` container with
-[Testcontainers](https://dotnet.testcontainers.org/) (Docker required). Without Docker, point them to any server; a
-temporary database is created and dropped automatically:
+Integration tests start a disposable `postgres:17-alpine` with [Testcontainers](https://dotnet.testcontainers.org/)
+(Docker required). Without Docker, point them to any server; a temporary database is created and dropped:
 
 ```bash
-# bash
 DEVICES_TEST_CONNECTION_STRING="Host=localhost;Port=5432;Username=postgres;Password=postgres" dotnet test
-# PowerShell
-$env:DEVICES_TEST_CONNECTION_STRING="Host=localhost;Port=5432;Username=postgres;Password=postgres"; dotnet test
 ```
 
-Coverage (Coverlet):
+Coverage (generated code excluded) is **97.8% of lines and 92.3% of branches** (unit and integration combined):
 
 ```bash
-dotnet test --collect:"XPlat Code Coverage"
+dotnet test --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory artifacts/coverage
 ```
 
-Current line coverage is ~92% (migrations excluded). CI (`.github/workflows/ci.yml`) builds, runs all tests with
-coverage and builds the Docker image on every push and pull request.
+Beyond unit and integration tests:
+
+| What | How | Result |
+|------|-----|--------|
+| Load | `RATE=300 scripts/k6.sh load.js` | 0 errors, p95 4.9 ms |
+| Rules under contention | `scripts/k6.sh consistency.js` | 95,523 requests, 0 rule violations |
+| Replica failures | `scripts/chaos.sh` | 1 failed request out of 8,001 |
+| Security (ZAP, Schemathesis, Trivy, gitleaks) | `scripts/security-scan.sh` | see [report](docs/security/report.md) |
+
+Details: [docs/performance.md](docs/performance.md). Load tests run from one machine, so start the stack with
+`RATE_LIMIT_PERMITS=0` (the limit is per client IP).
+
+## Running at scale and observability
+
+```bash
+# 3 API replicas behind nginx (round robin, retries, X-Instance-Id on responses)
+docker compose -f docker-compose.yml -f docker-compose.scale.yml up --build
+
+# + OpenTelemetry Collector, Prometheus, Tempo, Loki and Grafana (http://localhost:3000)
+docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.observability.yml up --build
+```
+
+The Grafana dashboard is provisioned from code: traffic, latency and errors per route and replica, SLO burn rate,
+business metrics (inventory per state, rule violations, concurrency conflicts, idempotent replays), logs and traces
+correlated by trace id. Alert rules link to the [runbook](docs/operations/runbook.md);
+objectives are in [slo.md](docs/operations/slo.md).
 
 ## Configuration
 
-| Key (env var form) | Default | Description |
-|--------------------|---------|-------------|
-| `ConnectionStrings__DevicesDb` | `Host=localhost;Port=5432;Database=devicesdb;...` | PostgreSQL connection string |
-| `Database__MigrateOnStartup` | `false` (`true` in Development and Compose) | Apply EF Core migrations on startup |
-| `OpenApi__Enabled` | `true` | Expose `/openapi/v1.json` and the Scalar UI |
-| `Logging__Console__FormatterName` | `simple` (`json` in Compose) | Console log format |
+Settings use standard .NET configuration; in containers set them as environment variables (`__` for `:`).
 
-The Compose database password can be overridden with a `POSTGRES_PASSWORD` environment variable / `.env` file.
+| Key | Default | Description |
+|-----|---------|-------------|
+| `ConnectionStrings__DevicesDb` | none (startup fails without it) | PostgreSQL connection string |
+| `Database__MigrateOnStartup` | `false` (`true` in Development) | Apply migrations at startup (development only; use the migrator image) |
+| `OpenApi__Enabled` | `false` (`true` in Development and Compose) | Serve `/openapi/v1.json` and `/scalar/v1` |
+| `Concurrency__RequireIfMatch` | `false` | Require `If-Match` on `PUT`/`PATCH`/`DELETE` (`428` without it) |
+| `Traffic__RateLimitPermits` / `Traffic__RateLimitWindow` | `300` / `00:00:10` | Per client IP and replica; `0` disables |
+| `Traffic__RequestTimeout` | `00:00:30` | Request timeout (`503`) |
+| `Traffic__MaxRequestBodyBytes` | `32768` | Body limit (`413`) |
+| `Traffic__TrustForwardedHeaders` | `false` | Honour `X-Forwarded-*` from private networks (behind a proxy) |
+| `Traffic__ExposeInstanceId` | `false` | Add `X-Instance-Id` to responses |
+| `Authentication__Enabled` | `false` | Require `X-Api-Key` on the API routes |
+| `Authentication__KeyHashes__<client>` | none | SHA-256 (hex) of each client's key; startup fails if enabled without keys |
+| `Idempotency__Retention` | `1.00:00:00` | How long idempotency keys are kept |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (telemetry off) | Enables OpenTelemetry export over OTLP |
 
-### Database migrations
+Database migrations: `dotnet tool restore`, then
+`dotnet ef migrations add <Name> -p src/DevicesApi -o Infrastructure/Persistence/Migrations`.
 
-Migrations live in `src/DevicesApi/Infrastructure/Persistence/Migrations`. The EF Core CLI is pinned in the local tool
-manifest:
+## Documentation
 
-```bash
-dotnet tool restore
-dotnet ef migrations add <Name> -p src/DevicesApi -o Infrastructure/Persistence/Migrations
-dotnet ef migrations script -p src/DevicesApi --idempotent   # SQL for a DBA / pipeline
-```
+- [Architecture](docs/architecture.md) and [decision records](docs/adr/index.md)
+- [Runbook](docs/operations/runbook.md), [SLOs](docs/operations/slo.md)
+- [Threat model](docs/security/threat-model.md), [security assessment](docs/security/report.md), [SECURITY.md](SECURITY.md)
+- [Performance](docs/performance.md), [engineering process](docs/engineering-process.md)
 
-## Design decisions
+The same pages build into a documentation site (`mkdocs.yml`; preview with
+`docker run --rm -p 8000:8000 -v "$PWD:/docs" squidfunk/mkdocs-material:9`).
 
-- **PostgreSQL** as the store. `brand` uses a non-deterministic ICU collation, so brand lookups are case-insensitive
-  **and** still served by a regular B-tree index (`ix_devices_brand`). `state` and `(creation_time, id)` are indexed
-  for filtering and stable ordering.
-- **Optimistic concurrency** through PostgreSQL's `xmin` system column. Without it, two concurrent requests could
-  interleave (one marks the device in use, the other renames it) and break the domain rule; now the second write
-  fails with `409`.
-- **UUIDv7 ids** (`Guid.CreateVersion7`): globally unique, generated in the app, and time-ordered so the primary key
-  index does not fragment like random GUIDs.
-- **Creation time** comes from an injected `TimeProvider` and is truncated to microseconds (PostgreSQL precision) so
-  the value returned by `POST` is identical to the one read back later.
-- **PUT vs PATCH**: `PUT` is a full replacement and requires every mutable field; `PATCH` changes only what is sent.
-  Both go through the same domain method, so the rules cannot diverge.
-- **Filters as query parameters** on the collection (`?brand=&state=`) instead of separate routes: idiomatic REST,
-  combinable, and paged by default so "fetch all" cannot return an unbounded result set.
-- **Enums as strings** (`in-use`) on the wire and in the database — readable, and reordering enum members can never
-  corrupt data.
-- **Container**: multi-stage build, restore layer cached, runtime on the *chiseled* ASP.NET image (no shell or package
-  manager, non-root user).
-- **Build hygiene**: central package management, nullable reference types, warnings as errors, .NET analyzers.
+## Future improvements
 
-## Known limitations and future improvements
+Full list with reasoning: [docs/roadmap.md](docs/roadmap.md). The most important:
 
-- **Expected errors use exceptions.** Domain/not-found errors are thrown and mapped centrally. That keeps endpoints
-  small, but a `Result<T>` type would avoid the exception cost on hot error paths.
-- **Migrations on startup** are convenient but not safe with several replicas starting at once. In production, run
-  `dotnet ef migrations bundle` / an idempotent SQL script as a separate deployment step and keep
-  `Database__MigrateOnStartup=false`.
-- **No authentication/authorization.** Add JWT bearer (or API keys) plus authorization policies before exposing it.
-- **ETags / `If-Match`.** Concurrency is detected server-side; exposing the `xmin` version as an `ETag` would let
-  clients do conditional updates and avoid lost updates across read-modify-write cycles.
-- **Offset pagination** degrades on very large tables; keyset (cursor) pagination on `(creation_time, id)` would scale
-  better (the index already supports it).
-- **PATCH semantics**: `null` means "leave unchanged". Fine today because no field is nullable; a JSON Merge Patch
-  (RFC 7396) media type would be stricter if nullable fields are added.
-- **Observability**: add OpenTelemetry traces/metrics (ASP.NET Core, EF Core, Npgsql instrumentation) and export
-  to a collector.
-- **Resilience and abuse protection**: rate limiting (`Microsoft.AspNetCore.RateLimiting`), request timeouts and output
-  caching for read endpoints.
-- **Audit trail**: `UpdatedAt` / `UpdatedBy` columns or domain events for state transitions.
-- **Secrets**: the Compose file uses a development password; use a secret store in real environments.
-- **No container `HEALTHCHECK`**: the chiseled image has no shell/curl; orchestrators should use `/health/live` and
-  `/health/ready` probes.
+1. Upgrade to .NET 10 LTS and lift the OpenTelemetry pin ([ADR 9](docs/adr/0009-pin-opentelemetry-on-dotnet-9.md)).
+2. OAuth2 client credentials instead of optional API keys; record the actor in the history.
+3. Transactional outbox to publish state-change events to other services.
+4. Keyset pagination for very large inventories.
+5. Rate limiting at the gateway or in a shared store instead of per replica.
