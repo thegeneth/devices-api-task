@@ -166,4 +166,23 @@ public class DatabaseTests(DevicesApiFactory factory)
             await factory.DropDatabaseAsync(connectionString);
         }
     }
+
+    [Fact]
+    public async Task Count_by_state_returns_all_states_with_accurate_counts()
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IDeviceRepository>();
+        var before = await repository.CountByStateAsync(CancellationToken.None);
+
+        await SeedAsync(DeviceState.Available);
+        await SeedAsync(DeviceState.InUse);
+        await SeedAsync(DeviceState.Inactive);
+
+        var after = await repository.CountByStateAsync(CancellationToken.None);
+
+        after.Keys.ShouldBe([DeviceState.Available, DeviceState.InUse, DeviceState.Inactive], ignoreOrder: true);
+        after[DeviceState.Available].ShouldBe(before[DeviceState.Available] + 1);
+        after[DeviceState.InUse].ShouldBe(before[DeviceState.InUse] + 1);
+        after[DeviceState.Inactive].ShouldBe(before[DeviceState.Inactive] + 1);
+    }
 }

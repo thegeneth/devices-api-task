@@ -35,10 +35,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Normalize registry owner
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "OWNER_LC=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          images: ghcr.io/${{ env.OWNER_LC }}/${{ matrix.image }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -60,7 +65,7 @@ jobs:
 
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          subject-name: ghcr.io/${{ env.OWNER_LC }}/${{ matrix.image }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
@@ -79,4 +84,5 @@ jobs:
         run: |
           version="${TAG#v}"
           awk -v h="## [$version]" 'index($0, h) == 1 {f=1; next} /^## [[]/ {f=0} f' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "::error::No CHANGELOG entry found for version $version"; exit 1; }
           gh release create "$TAG" --title "$TAG" --notes-file notes.md

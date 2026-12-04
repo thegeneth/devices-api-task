@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Resilience drill: run the load test while API replicas are stopped and killed.
-# Requires the scale overlay:  docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --build
+# Requires the scale overlay with rate limiting disabled:
+#   RATE_LIMIT_PERMITS=0 docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --build
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DURATION="${DURATION:-60s}" RATE="${RATE:-150}" scripts/k6.sh load.js --summary-trend-stats "avg,p(95),p(99),max" &
+trap 'docker start devices-api-1 devices-api-2 >/dev/null 2>&1 || true' EXIT
+
+DURATION="${DURATION:-60s}" RATE="${RATE:-150}" bash scripts/k6.sh load.js --summary-trend-stats "avg,p(95),p(99),max" &
 k6_pid=$!
 
 sleep 15

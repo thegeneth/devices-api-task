@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using DevicesApi.Application;
 using DevicesApi.Application.Exceptions;
 using Microsoft.EntityFrameworkCore;
@@ -35,7 +36,11 @@ internal sealed class IdempotencyStore(
 {
     public const int MaxKeyLength = 255;
 
-    private readonly JsonSerializerOptions _json = jsonOptions.Value.SerializerOptions;
+    private readonly JsonSerializerOptions _json = new(jsonOptions.Value.SerializerOptions)
+    {
+        // Persisted payloads must remain readable across rolling upgrades if a newer replica adds a field.
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
+    };
 
     public async Task<(T Result, bool Replayed)> ExecuteAsync<T>(
         string scope,
@@ -48,51 +53,62 @@ internal sealed class IdempotencyStore(
         var now = timeProvider.GetUtcNow();
         var expiresAt = now + options.Value.Retention;
 
-        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-
-        // An expired key behaves as if it was never used.
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"DELETE FROM idempotency_keys WHERE scope = {scope} AND key = {key} AND expires_at < {now}",
-            cancellationToken);
-
-        var claimed = await context.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO idempotency_keys (scope, key, request_hash, created_at, expires_at)
-            VALUES ({scope}, {key}, {requestHash}, {now}, {expiresAt})
-            ON CONFLICT (scope, key) DO NOTHING
-            """,
-            cancellationToken);
-
-        if (claimed == 0)
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var existing = await context.IdempotencyKeys.AsNoTracking()
-                .SingleAsync(k => k.Scope == scope && k.Key == key, cancellationToken);
-            await transaction.RollbackAsync(cancellationToken);
+            await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
-            if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
+            // An expired key behaves as if it was never used.
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM idempotency_keys WHERE scope = {scope} AND key = {key} AND expires_at < {now}",
+                cancellationToken);
+
+            var claimed = await context.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                INSERT INTO idempotency_keys (scope, key, request_hash, created_at, expires_at)
+                VALUES ({scope}, {key}, {requestHash}, {now}, {expiresAt})
+                ON CONFLICT (scope, key) DO NOTHING
+                """,
+                cancellationToken);
+
+            if (claimed == 0)
             {
-                throw new IdempotencyKeyReusedException(key);
+                var existing = await context.IdempotencyKeys.AsNoTracking()
+                    .SingleOrDefaultAsync(k => k.Scope == scope && k.Key == key, cancellationToken);
+                await transaction.RollbackAsync(cancellationToken);
+
+                if (existing is null)
+                {
+                    // The key expired and was purged between INSERT and SELECT; retry claiming it.
+                    continue;
+                }
+
+                if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
+                {
+                    throw new IdempotencyKeyReusedException(key);
+                }
+
+                // Rows only become visible once committed together with their response, so this is always set.
+                var replay = JsonSerializer.Deserialize<T>(existing.ResponseBody!, _json)
+                    ?? throw new InvalidOperationException($"Stored response for idempotency key '{key}' is empty.");
+                return (replay, true);
             }
 
-            // Rows only become visible once committed together with their response, so this is always set.
-            var replay = JsonSerializer.Deserialize<T>(existing.ResponseBody!, _json)
-                ?? throw new InvalidOperationException($"Stored response for idempotency key '{key}' is empty.");
-            return (replay, true);
+            var result = await operation(cancellationToken);
+            var body = JsonSerializer.Serialize(result, _json);
+
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                UPDATE idempotency_keys
+                SET response_body = CAST({body} AS jsonb), completed_at = {timeProvider.GetUtcNow()}
+                WHERE scope = {scope} AND key = {key}
+                """,
+                cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+            return (result, false);
         }
 
-        var result = await operation(cancellationToken);
-        var body = JsonSerializer.Serialize(result, _json);
-
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            UPDATE idempotency_keys
-            SET response_body = CAST({body} AS jsonb), completed_at = {timeProvider.GetUtcNow()}
-            WHERE scope = {scope} AND key = {key}
-            """,
-            cancellationToken);
-
-        await transaction.CommitAsync(cancellationToken);
-        return (result, false);
+        throw new InvalidOperationException($"Could not claim or replay idempotency key '{key}'.");
     }
 }
 

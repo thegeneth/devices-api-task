@@ -15,7 +15,13 @@ internal static class TrafficExtensions
     public static WebApplicationBuilder AddTrafficManagement(this WebApplicationBuilder builder)
     {
         var options = builder.Configuration.GetSection(TrafficOptions.SectionName).Get<TrafficOptions>() ?? new TrafficOptions();
-        builder.Services.AddOptions<TrafficOptions>().BindConfiguration(TrafficOptions.SectionName);
+        builder.Services.AddOptions<TrafficOptions>()
+            .BindConfiguration(TrafficOptions.SectionName)
+            .Validate(o => o.MaxRequestBodyBytes > 0, "Traffic:MaxRequestBodyBytes must be positive.")
+            .Validate(o => o.RequestTimeout > TimeSpan.Zero, "Traffic:RequestTimeout must be positive.")
+            .Validate(o => o.RateLimitPermits >= 0, "Traffic:RateLimitPermits must be non-negative.")
+            .Validate(o => o.RateLimitPermits == 0 || o.RateLimitWindow > TimeSpan.Zero, "Traffic:RateLimitWindow must be positive when rate limiting is enabled.")
+            .ValidateOnStart();
 
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
@@ -46,16 +52,18 @@ internal static class TrafficExtensions
             o.OnRejected = WriteRateLimitedAsync;
             if (options.RateLimitPermits > 0)
             {
-                // Per instance and per client IP. A shared (e.g. Redis-backed) limiter would be needed for a global quota.
+                // Per instance and per client IP. Health probes are exempt so client bursts cannot trip readiness.
                 o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = options.RateLimitPermits,
-                            Window = options.RateLimitWindow,
-                            QueueLimit = 0,
-                        }));
+                    context.Request.Path.StartsWithSegments("/health")
+                        ? RateLimitPartition.GetNoLimiter("health")
+                        : RateLimitPartition.GetFixedWindowLimiter(
+                            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                            _ => new FixedWindowRateLimiterOptions
+                            {
+                                PermitLimit = options.RateLimitPermits,
+                                Window = options.RateLimitWindow,
+                                QueueLimit = 0,
+                            }));
             }
         });
 
@@ -67,14 +75,20 @@ internal static class TrafficExtensions
         return builder;
     }
 
-    public static WebApplication UseTrafficManagement(this WebApplication app)
+    public static WebApplication UseTrustedForwardedHeaders(this WebApplication app)
     {
         var options = app.Services.GetRequiredService<IOptions<TrafficOptions>>().Value;
-
         if (options.TrustForwardedHeaders)
         {
             app.UseForwardedHeaders();
         }
+
+        return app;
+    }
+
+    public static WebApplication UseTrafficManagement(this WebApplication app)
+    {
+        var options = app.Services.GetRequiredService<IOptions<TrafficOptions>>().Value;
 
         if (options.ExposeInstanceId)
         {

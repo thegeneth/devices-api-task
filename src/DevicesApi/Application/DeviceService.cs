@@ -21,7 +21,8 @@ public sealed partial class DeviceService(
     public async Task<CreateDeviceResult> CreateAsync(
         CreateDeviceRequest request,
         string? idempotencyKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? clientId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -30,8 +31,13 @@ public sealed partial class DeviceService(
             return new CreateDeviceResult(await CreateCoreAsync(request, cancellationToken), Replayed: false);
         }
 
+        // Isolate idempotency keys per authenticated client so one client cannot probe or replay another's keys.
+        var scope = string.IsNullOrWhiteSpace(clientId)
+            ? CreateIdempotencyScope
+            : $"{CreateIdempotencyScope}:{clientId}";
+
         var (stored, replayed) = await idempotencyStore.ExecuteAsync(
-            CreateIdempotencyScope,
+            scope,
             idempotencyKey,
             HashRequest(request),
             async ct =>
@@ -93,10 +99,14 @@ public sealed partial class DeviceService(
         var device = await LoadForUpdateAsync(id, precondition, cancellationToken);
         EnsureReadOnlyFieldsUnchanged(device, request.Id, request.CreationTime);
 
-        device.Update(request.Name!, request.Brand!, state, timeProvider.GetUtcNow());
+        var changed = device.Update(request.Name!, request.Brand!, state, timeProvider.GetUtcNow());
         await SaveAsync(precondition, cancellationToken);
 
-        LogDeviceUpdated(logger, device.Id);
+        if (changed)
+        {
+            LogDeviceUpdated(logger, device.Id);
+        }
+
         return DeviceResponse.FromDomain(device);
     }
 
@@ -111,14 +121,18 @@ public sealed partial class DeviceService(
         var device = await LoadForUpdateAsync(id, precondition, cancellationToken);
         EnsureReadOnlyFieldsUnchanged(device, request.Id, request.CreationTime);
 
-        device.Update(
+        var changed = device.Update(
             request.Name ?? device.Name,
             request.Brand ?? device.Brand,
             request.State ?? device.State,
             timeProvider.GetUtcNow());
         await SaveAsync(precondition, cancellationToken);
 
-        LogDeviceUpdated(logger, device.Id);
+        if (changed)
+        {
+            LogDeviceUpdated(logger, device.Id);
+        }
+
         return DeviceResponse.FromDomain(device);
     }
 

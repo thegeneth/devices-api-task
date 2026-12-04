@@ -83,6 +83,7 @@ public static class DeviceEndpoints
             .WithName("DeleteDevice")
             .WithSummary("Delete a device")
             .WithDescription("Deletes a device. Devices that are `in-use` cannot be deleted (409). Supports `If-Match` (412 on mismatch).")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .WithConditionalResponses();
 
         return app;
@@ -97,12 +98,18 @@ public static class DeviceEndpoints
         HttpContext http,
         CancellationToken cancellationToken)
     {
+        if (http.Request.Headers[IdempotencyKeys.HeaderName].Count > 1)
+        {
+            return BadHeader(IdempotencyKeys.HeaderName, "Only one Idempotency-Key header may be sent.");
+        }
+
         if (idempotencyKey is not null && !IdempotencyKeys.IsValid(idempotencyKey))
         {
             return BadHeader(IdempotencyKeys.HeaderName, $"Must be 1-{IdempotencyKeys.MaxLength} printable ASCII characters.");
         }
 
-        var (device, replayed) = await service.CreateAsync(request, idempotencyKey, cancellationToken);
+        var clientId = http.User.Identity?.IsAuthenticated == true ? http.User.Identity.Name : null;
+        var (device, replayed) = await service.CreateAsync(request, idempotencyKey, cancellationToken, clientId);
 
         ETags.Set(http.Response, device.Version);
         if (replayed)
@@ -203,7 +210,7 @@ public static class DeviceEndpoints
         out ProblemHttpResult problem)
     {
         problem = null!;
-        if (ifMatch is null && options.RequireIfMatch)
+        if (string.IsNullOrWhiteSpace(ifMatch) && options.RequireIfMatch)
         {
             precondition = null;
             problem = TypedResults.Problem(

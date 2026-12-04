@@ -16,6 +16,7 @@ exporters:
   # Scraped by Prometheus. Resource attributes (service.instance.id, ...) become labels.
   prometheus:
     endpoint: 0.0.0.0:8889
+    enable_open_metrics: true
     resource_to_telemetry_conversion:
       enabled: true
   otlp/tempo:

@@ -61,6 +61,7 @@ builder.Services.AddDevicesOpenApi();
 
 var app = builder.Build();
 
+app.UseTrustedForwardedHeaders();
 app.UseSecurityHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();

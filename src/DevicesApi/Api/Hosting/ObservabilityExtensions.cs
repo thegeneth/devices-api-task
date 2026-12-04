@@ -62,15 +62,25 @@ internal static class ObservabilityExtensions
 }
 
 /// <summary>
-/// Keeps every request trace but drops database spans that have no parent: those come from periodic
-/// background jobs (metrics refresh, key cleanup) and would only add noise to the trace store.
+/// Keeps every request trace but drops database spans that have no parent (background jobs) or
+/// whose local parent was intentionally not recorded (such as <c>/health/ready</c> probes).
 /// </summary>
 internal sealed class DropBackgroundDatabaseRootsSampler : Sampler
 {
-    public override SamplingResult ShouldSample(in SamplingParameters samplingParameters) =>
-        samplingParameters.ParentContext.TraceId == default && samplingParameters.Kind == System.Diagnostics.ActivityKind.Client
-            ? new SamplingResult(SamplingDecision.Drop)
-            : new SamplingResult(SamplingDecision.RecordAndSample);
+    public override SamplingResult ShouldSample(in SamplingParameters samplingParameters)
+    {
+        if (samplingParameters.Kind == System.Diagnostics.ActivityKind.Client)
+        {
+            var parent = samplingParameters.ParentContext;
+            if (parent.TraceId == default
+                || (!parent.IsRemote && (parent.TraceFlags & System.Diagnostics.ActivityTraceFlags.Recorded) == 0))
+            {
+                return new SamplingResult(SamplingDecision.Drop);
+            }
+        }
+
+        return new SamplingResult(SamplingDecision.RecordAndSample);
+    }
 }
 
 /// <summary>Refreshes the <c>devices.inventory</c> gauge from the database every 15 seconds.</summary>

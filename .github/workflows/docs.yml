@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build site
-        run: docker run --rm -v "$PWD:/docs" squidfunk/mkdocs-material:9 build --strict --site-dir site
+        run: docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/docs" squidfunk/mkdocs-material:9 build --strict --site-dir site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

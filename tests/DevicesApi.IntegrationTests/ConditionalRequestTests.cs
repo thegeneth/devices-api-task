@@ -29,10 +29,14 @@ public class ConditionalRequestTests(DevicesApiFactory factory) : ApiTestBase(fa
         var device = await CreateAsync("Cached", UniqueBrand());
         var etag = await GetETagAsync(device.Id);
 
-        var response = await SendAsync(HttpMethod.Get, $"{Url}/{device.Id}", null, ("If-None-Match", etag));
+        var exact = await SendAsync(HttpMethod.Get, $"{Url}/{device.Id}", null, ("If-None-Match", etag));
+        var weak = await SendAsync(HttpMethod.Get, $"{Url}/{device.Id}", null, ("If-None-Match", $"W/{etag}"));
+        var wildcard = await SendAsync(HttpMethod.Get, $"{Url}/{device.Id}", null, ("If-None-Match", "*"));
 
-        response.StatusCode.ShouldBe(HttpStatusCode.NotModified);
-        response.Headers.ETag!.ToString().ShouldBe(etag);
+        exact.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+        exact.Headers.ETag!.ToString().ShouldBe(etag);
+        weak.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+        wildcard.StatusCode.ShouldBe(HttpStatusCode.NotModified);
     }
 
     [Fact]
@@ -114,14 +118,20 @@ public class ConditionalRequestTests(DevicesApiFactory factory) : ApiTestBase(fa
         response.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
     }
 
-    [Fact]
-    public async Task Malformed_if_match_returns_400()
+    [Theory]
+    [InlineData("not-an-etag")]
+    [InlineData("*, \"1\"")]
+    public async Task Malformed_if_match_returns_400_on_put_patch_and_delete(string invalidHeader)
     {
         var device = await CreateAsync("Guarded", UniqueBrand());
 
-        var response = await SendAsync(HttpMethod.Patch, $"{Url}/{device.Id}", Json("""{ "name": "X" }"""), ("If-Match", "not-an-etag"));
+        var patch = await SendAsync(HttpMethod.Patch, $"{Url}/{device.Id}", Json("""{ "name": "X" }"""), ("If-Match", invalidHeader));
+        var put = await SendAsync(HttpMethod.Put, $"{Url}/{device.Id}", Json("""{ "name": "X", "brand": "B", "state": "available" }"""), ("If-Match", invalidHeader));
+        var delete = await SendAsync(HttpMethod.Delete, $"{Url}/{device.Id}", null, ("If-Match", invalidHeader));
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        patch.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        put.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        delete.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -131,10 +141,33 @@ public class ConditionalRequestTests(DevicesApiFactory factory) : ApiTestBase(fa
         var client = strict.CreateClient();
         var device = await CreateAsync("Strict", UniqueBrand());
 
+        var put = await client.PutJsonAsync($"{Url}/{device.Id}", new UpdateDeviceRequest("X", "B", DeviceState.Available));
         var withoutHeader = await client.PatchJsonAsync($"{Url}/{device.Id}", new { name = "X" });
         var delete = await client.DeleteAsync($"{Url}/{device.Id}");
 
+        put.StatusCode.ShouldBe((HttpStatusCode)428);
         withoutHeader.StatusCode.ShouldBe((HttpStatusCode)428);
         delete.StatusCode.ShouldBe((HttpStatusCode)428);
+    }
+
+    [Fact]
+    public async Task Empty_if_match_cannot_bypass_mandatory_precondition()
+    {
+        using var strict = Factory.WithWebHostBuilder(b => b.UseSetting("Concurrency:RequireIfMatch", "true"));
+        var client = strict.CreateClient();
+        var device = await CreateAsync("Strict", UniqueBrand());
+
+        using var patchRequest = new HttpRequestMessage(HttpMethod.Patch, $"{Url}/{device.Id}")
+        {
+            Content = Json("""{ "name": "X" }"""),
+        };
+        patchRequest.Headers.TryAddWithoutValidation("If-Match", string.Empty);
+
+        using var deleteRequest = new HttpRequestMessage(HttpMethod.Delete, $"{Url}/{device.Id}");
+        deleteRequest.Headers.TryAddWithoutValidation("If-Match", "   ");
+
+        (await client.SendAsync(patchRequest)).StatusCode.ShouldBe((HttpStatusCode)428);
+        (await client.SendAsync(deleteRequest)).StatusCode.ShouldBe((HttpStatusCode)428);
+        (await GetAsync(device.Id)).Name.ShouldBe("Strict");
     }
 }

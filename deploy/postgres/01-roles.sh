@@ -2,11 +2,15 @@
 # Creates the application database with least-privilege roles (runs once, on an empty data volume).
 #   devices_owner: owns the schema; used only by the migrator (DDL).
 #   devices_app:   used by the API; may only read and write rows (DML), never change the schema.
+(
 set -eu
 
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<SQL
-CREATE ROLE devices_owner LOGIN PASSWORD '${DEVICES_OWNER_PASSWORD}';
-CREATE ROLE devices_app LOGIN PASSWORD '${DEVICES_APP_PASSWORD}' CONNECTION LIMIT 200;
+psql -v ON_ERROR_STOP=1 \
+     -v owner_pass="${DEVICES_OWNER_PASSWORD}" \
+     -v app_pass="${DEVICES_APP_PASSWORD}" \
+     --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+CREATE ROLE devices_owner LOGIN PASSWORD :'owner_pass';
+CREATE ROLE devices_app LOGIN PASSWORD :'app_pass' CONNECTION LIMIT 200;
 CREATE DATABASE devicesdb OWNER devices_owner;
 SQL
 
@@ -22,3 +26,4 @@ ALTER DEFAULT PRIVILEGES FOR ROLE devices_owner IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE devices_owner IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO devices_app;
 SQL
+)

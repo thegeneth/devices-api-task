@@ -1,8 +1,15 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using DevicesApi.Application;
+using DevicesApi.Application.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenTelemetry.Context.Propagation;
 
 namespace DevicesApi.IntegrationTests;
@@ -26,9 +33,24 @@ public class SecurityTests(DevicesApiFactory factory) : ApiTestBase(factory)
         response.Headers.GetValues("X-Content-Type-Options").ShouldBe(["nosniff"]);
         response.Headers.GetValues("X-Frame-Options").ShouldBe(["DENY"]);
         response.Headers.GetValues("Referrer-Policy").ShouldBe(["no-referrer"]);
+        response.Headers.GetValues("Cross-Origin-Opener-Policy").ShouldBe(["same-origin"]);
         response.Headers.GetValues("Cross-Origin-Resource-Policy").ShouldBe(["same-origin"]);
+        response.Headers.GetValues("Permissions-Policy").Single().ShouldContain("camera=()");
         response.Headers.GetValues("Content-Security-Policy").Single().ShouldContain("default-src 'none'");
         response.Headers.CacheControl!.NoCache.ShouldBeTrue();
+        response.Headers.CacheControl.Private.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Scalar_ui_omits_strict_csp_but_keeps_other_security_headers()
+    {
+        var response = await Client.GetAsync("/scalar/v1");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Headers.Contains("Content-Security-Policy").ShouldBeFalse();
+        response.Headers.GetValues("X-Content-Type-Options").ShouldBe(["nosniff"]);
+        response.Headers.GetValues("X-Frame-Options").ShouldBe(["DENY"]);
+        response.Headers.GetValues("Cross-Origin-Resource-Policy").ShouldBe(["same-origin"]);
     }
 
     [Theory]
@@ -98,6 +120,64 @@ public class SecurityTests(DevicesApiFactory factory) : ApiTestBase(factory)
         Should.Throw<Exception>(() => misconfigured.CreateClient()).ToString().ShouldContain("no API key hashes");
     }
 
+    [Theory]
+    [InlineData("not-a-sha256-hash")]
+    [InlineData("deadbeef")]
+    public void Malformed_api_key_hash_fails_at_startup(string badHash)
+    {
+        using var misconfigured = Factory.WithWebHostBuilder(b => b
+            .UseSetting("Authentication:Enabled", "true")
+            .UseSetting("Authentication:KeyHashes:bad-client", badHash));
+
+        Should.Throw<Exception>(() => misconfigured.CreateClient()).ToString().ShouldContain("SHA-256");
+    }
+
+    [Fact]
+    public async Task Multiple_api_keys_support_key_rotation_and_empty_key_is_rejected()
+    {
+        const string secondaryKey = "test-key-9876543210"; // gitleaks:allow
+        using var secured = Factory.WithWebHostBuilder(b => b
+            .UseSetting("Authentication:Enabled", "true")
+            .UseSetting("Authentication:KeyHashes:primary", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Key))))
+            .UseSetting("Authentication:KeyHashes:secondary", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secondaryKey)))));
+        var client = secured.CreateClient();
+
+        (await SendWith(client, Key)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await SendWith(client, secondaryKey)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await SendWith(client, string.Empty)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Unhandled_exception_returns_opaque_500_without_leaking_details()
+    {
+        using var broken = Factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IDeviceService>();
+            services.AddScoped<IDeviceService, ThrowingDeviceService>();
+        }));
+
+        var response = await broken.CreateClient().GetAsync(Url);
+        var raw = await response.Content.ReadAsStringAsync();
+        var problem = JsonSerializer.Deserialize<JsonElement>(raw);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        response.Content.Headers.ContentType!.MediaType.ShouldBe("application/problem+json");
+        problem.GetProperty("title").GetString().ShouldBe("An unexpected error occurred.");
+        problem.GetProperty("traceId").GetString().ShouldNotBeNullOrWhiteSpace();
+        raw.ShouldNotContain("sensitive-secret");
+        raw.ShouldNotContain("InvalidOperationException");
+    }
+
+    [Fact]
+    public void Otlp_disk_retry_fails_at_startup()
+    {
+        using var misconfigured = Factory.WithWebHostBuilder(b => b
+            .UseSetting("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")
+            .UseSetting("OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY", "disk"));
+
+        Should.Throw<Exception>(() => misconfigured.CreateClient()).ToString().ShouldContain("GHSA-4625-4j76-fww9");
+    }
+
     [Fact]
     public async Task Telemetry_propagates_only_w3c_trace_context()
     {
@@ -114,7 +194,20 @@ public class SecurityTests(DevicesApiFactory factory) : ApiTestBase(factory)
     private static Task<HttpResponseMessage> SendWith(HttpClient client, string key)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, Url);
-        request.Headers.Add("X-Api-Key", key);
+        request.Headers.TryAddWithoutValidation("X-Api-Key", key);
         return client.SendAsync(request);
+    }
+
+    private sealed class ThrowingDeviceService : IDeviceService
+    {
+        public Task<PagedResult<DeviceResponse>> ListAsync(DeviceQuery query, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("sensitive-secret-connection-info");
+
+        public Task<CreateDeviceResult> CreateAsync(CreateDeviceRequest request, string? idempotencyKey, CancellationToken cancellationToken, string? clientId = null) => throw new NotSupportedException();
+        public Task<DeviceResponse> GetByIdAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<DeviceStateChangeResponse>> GetStateHistoryAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<DeviceResponse> UpdateAsync(Guid id, UpdateDeviceRequest request, VersionPrecondition? precondition, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<DeviceResponse> PatchAsync(Guid id, PatchDeviceRequest request, VersionPrecondition? precondition, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task DeleteAsync(Guid id, VersionPrecondition? precondition, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

@@ -24,7 +24,11 @@ public static class DependencyInjection
 
         services.AddScoped<IDeviceRepository, DeviceRepository>();
         services.AddScoped<IIdempotencyStore, IdempotencyStore>();
-        services.AddOptions<IdempotencyOptions>().BindConfiguration(IdempotencyOptions.SectionName);
+        services.AddOptions<IdempotencyOptions>()
+            .BindConfiguration(IdempotencyOptions.SectionName)
+            .Validate(o => o.Retention > TimeSpan.Zero, "Idempotency:Retention must be positive.")
+            .Validate(o => o.CleanupInterval > TimeSpan.Zero, "Idempotency:CleanupInterval must be positive.")
+            .ValidateOnStart();
         services.AddHostedService<IdempotencyCleanupService>();
 
         services.AddHealthChecks()

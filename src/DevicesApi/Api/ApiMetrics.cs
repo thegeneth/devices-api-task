@@ -12,7 +12,7 @@ public sealed class ApiMetrics
     private readonly Counter<long> _ruleViolations;
     private readonly Counter<long> _concurrencyConflicts;
     private readonly Counter<long> _idempotentReplays;
-    private IReadOnlyDictionary<DeviceState, int> _inventory = new Dictionary<DeviceState, int>();
+    private volatile IReadOnlyDictionary<DeviceState, int> _inventory = new Dictionary<DeviceState, int>();
 
     public ApiMetrics(IMeterFactory meterFactory)
     {

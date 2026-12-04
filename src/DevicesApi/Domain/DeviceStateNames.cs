@@ -26,7 +26,13 @@ public static class DeviceStateNames
     /// </summary>
     public static bool TryParse(string? value, out DeviceState state)
     {
-        switch (value?.Trim().ToLowerInvariant())
+        if (value is null || value.Any(char.IsControl))
+        {
+            state = default;
+            return false;
+        }
+
+        switch (value.Trim().ToLowerInvariant())
         {
             case Available:
                 state = DeviceState.Available;

@@ -22,7 +22,7 @@ public sealed class ApiKeyOptions
 }
 
 /// <summary>Authenticates clients with an <c>X-Api-Key</c> header compared in constant time against stored hashes.</summary>
-internal sealed class ApiKeyAuthenticationHandler(
+internal sealed partial class ApiKeyAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
@@ -48,8 +48,12 @@ internal sealed class ApiKeyAuthenticationHandler(
             }
         }
 
+        LogInvalidApiKey(Logger, Context.Connection.RemoteIpAddress?.ToString() ?? "unknown", Request.Path.Value ?? "/");
         return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Rejected invalid API key from {RemoteIp} on {Path}")]
+    private static partial void LogInvalidApiKey(ILogger logger, string remoteIp, string path);
 
     protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
     {
@@ -62,7 +66,7 @@ internal sealed class ApiKeyAuthenticationHandler(
         });
     }
 
-    private static bool TryParseHash(string hex, out byte[] hash)
+    internal static bool TryParseHash(string hex, out byte[] hash)
     {
         try
         {
@@ -86,6 +90,9 @@ internal static class ApiKeyAuthenticationExtensions
         builder.Services.AddOptions<ApiKeyOptions>()
             .BindConfiguration(ApiKeyOptions.SectionName)
             .Validate(o => !o.Enabled || o.KeyHashes.Count > 0, "Authentication is enabled but no API key hashes are configured.")
+            .Validate(
+                o => !o.Enabled || o.KeyHashes.Values.All(h => !string.IsNullOrWhiteSpace(h) && ApiKeyAuthenticationHandler.TryParseHash(h, out _)),
+                "Every entry in Authentication:KeyHashes must be a 64-character hex SHA-256 hash.")
             .ValidateOnStart();
 
         builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)

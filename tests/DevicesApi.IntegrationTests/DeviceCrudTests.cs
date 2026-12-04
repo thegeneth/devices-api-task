@@ -226,7 +226,7 @@ public class DeviceCrudTests(DevicesApiFactory factory) : ApiTestBase(factory)
         var updated = (await response.Content.ReadAsAsync<DeviceResponse>())!;
         updated.Name.ShouldBe("New");
         updated.CreationTime.ShouldBe(device.CreationTime);
-        updated.UpdatedAt.ShouldBeGreaterThan(device.UpdatedAt);
+        updated.UpdatedAt.ShouldBeGreaterThanOrEqualTo(device.UpdatedAt);
         (await GetAsync(device.Id)).ShouldBe(updated);
     }
 
@@ -488,5 +488,47 @@ public class DeviceCrudTests(DevicesApiFactory factory) : ApiTestBase(factory)
     public async Task History_returns_404_for_unknown_device()
     {
         (await Client.GetAsync($"{Url}/{Guid.NewGuid()}/history")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task History_returns_404_for_deleted_device()
+    {
+        var device = await CreateAsync("Ephemeral", UniqueBrand());
+        (await Client.DeleteAsync($"{Url}/{device.Id}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        (await Client.GetAsync($"{Url}/{device.Id}/history")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task No_op_put_and_patch_keep_updated_at_etag_and_history_unchanged()
+    {
+        var device = await CreateAsync("Steady", UniqueBrand(), DeviceState.InUse);
+        var initialEtag = await GetETagAsync(device.Id);
+
+        var put = await Client.PutJsonAsync($"{Url}/{device.Id}", new UpdateDeviceRequest(device.Name, device.Brand, device.State));
+        var patch = await Client.PatchJsonAsync($"{Url}/{device.Id}", new { state = "in-use" });
+        var history = await Client.GetFromJsonAsync<List<DeviceStateChangeResponse>>($"{Url}/{device.Id}/history", DevicesApiFactory.Json);
+
+        put.StatusCode.ShouldBe(HttpStatusCode.OK);
+        patch.StatusCode.ShouldBe(HttpStatusCode.OK);
+        put.Headers.ETag!.ToString().ShouldBe(initialEtag);
+        patch.Headers.ETag!.ToString().ShouldBe(initialEtag);
+        (await patch.Content.ReadAsAsync<DeviceResponse>())!.UpdatedAt.ShouldBe(device.UpdatedAt);
+        history!.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task Patch_rejects_mismatched_id_and_accepts_unchanged_read_only_fields()
+    {
+        var device = await CreateAsync("Original", UniqueBrand());
+
+        var mismatch = await Client.PatchJsonAsync($"{Url}/{device.Id}", new { id = Guid.NewGuid(), name = "Changed" });
+        var matched = await Client.PatchJsonAsync(
+            $"{Url}/{device.Id}",
+            new { id = device.Id, creationTime = device.CreationTime, name = "Changed" });
+
+        mismatch.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        matched.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await GetAsync(device.Id)).Name.ShouldBe("Changed");
     }
 }

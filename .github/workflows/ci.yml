@@ -34,6 +34,18 @@ jobs:
       - name: Build
         run: dotnet build --no-restore --configuration Release
 
+      - name: Generate idempotent migration script
+        run: |
+          dotnet tool restore
+          mkdir -p artifacts
+          dotnet ef migrations script --project src/DevicesApi/DevicesApi.csproj --no-build --configuration Release --idempotent --output artifacts/migrations.sql
+
+      - name: Upload migration script
+        uses: actions/upload-artifact@v4
+        with:
+          name: migrations-sql
+          path: artifacts/migrations.sql
+
       # Integration tests start PostgreSQL with Testcontainers (Docker is available on GitHub runners).
       - name: Test
         run: >
@@ -42,16 +54,19 @@ jobs:
           --results-directory artifacts/coverage --logger trx
 
       - name: Coverage summary
-        if: always()
-        uses: danielpalme/ReportGenerator-GitHub-Action@5
+        if: ${{ !cancelled() && hashFiles('artifacts/coverage/**/coverage.cobertura.xml') != '' }}
+        uses: danielpalme/ReportGenerator-GitHub-Action@v5
         with:
           reports: artifacts/coverage/**/coverage.cobertura.xml
           targetdir: artifacts/coverage-report
           reporttypes: MarkdownSummaryGithub;Cobertura
 
       - name: Publish coverage summary
-        if: always()
-        run: cat artifacts/coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f artifacts/coverage-report/SummaryGithub.md ]; then
+            cat artifacts/coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload test results and coverage
         if: always()
@@ -73,7 +88,6 @@ jobs:
 
       - name: Secret scan (gitleaks, full history)
         run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 git /repo --no-banner --redact
-
 
       - name: Documentation site builds
         run: docker run --rm -v "$PWD:/docs" squidfunk/mkdocs-material:9 build --strict --site-dir /tmp/site
@@ -101,7 +115,7 @@ jobs:
           docker compose logs; exit 1
 
       - name: k6 smoke test
-        run: scripts/k6.sh smoke.js
+        run: bash scripts/k6.sh smoke.js
 
       - name: Image scan (Trivy, fixable HIGH/CRITICAL)
         run: |

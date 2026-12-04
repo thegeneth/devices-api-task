@@ -10,7 +10,11 @@ out="$PWD/artifacts/security"
 mkdir -p "$out" && chmod 777 "$out"
 target="${BASE_URL:-}"
 if [[ -z "$target" ]]; then
-  if docker compose ps --services --status running | grep -qx gateway; then target=http://gateway:8080; else target=http://api:8080; fi
+  if docker ps --filter "label=com.docker.compose.project=devices" --filter "label=com.docker.compose.service=gateway" --filter "status=running" -q | grep -q .; then
+    target=http://gateway:8080
+  else
+    target=http://api:8080
+  fi
 fi
 status=0
 

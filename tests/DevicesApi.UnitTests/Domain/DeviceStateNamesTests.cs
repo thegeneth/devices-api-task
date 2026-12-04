@@ -27,6 +27,7 @@ public class DeviceStateNamesTests
     [InlineData("available,in-use")]
     [InlineData("---in___use---")]
     [InlineData("a-v-a-i-l-a-b-l-e")]
+    [InlineData("\tavailable\n")]
     public void TryParse_rejects_anything_that_is_not_a_canonical_name(string? value)
     {
         DeviceStateNames.TryParse(value, out _).ShouldBeFalse();

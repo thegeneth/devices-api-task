@@ -8,7 +8,11 @@ namespace DevicesApi.Application;
 /// </summary>
 public interface IDeviceService
 {
-    Task<CreateDeviceResult> CreateAsync(CreateDeviceRequest request, string? idempotencyKey, CancellationToken cancellationToken);
+    Task<CreateDeviceResult> CreateAsync(
+        CreateDeviceRequest request,
+        string? idempotencyKey,
+        CancellationToken cancellationToken,
+        string? clientId = null);
 
     Task<DeviceResponse> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 

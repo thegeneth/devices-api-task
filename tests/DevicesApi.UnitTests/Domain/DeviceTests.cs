@@ -45,6 +45,7 @@ public class DeviceTests
     [Theory]
     [InlineData("a\0b")]
     [InlineData("tab\tinside")]
+    [InlineData("\nleading\r\n")]
     [InlineData("\u001b[31mred")]
     public void Create_rejects_control_characters(string name)
     {

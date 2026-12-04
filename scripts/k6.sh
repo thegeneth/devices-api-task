@@ -8,7 +8,11 @@ cd "$(dirname "$0")/.."
 script="$1"; shift
 target="${BASE_URL:-}"
 if [[ -z "$target" ]]; then
-  if docker compose ps --services --status running | grep -qx gateway; then target=http://gateway:8080; else target=http://api:8080; fi
+  if docker ps --filter "label=com.docker.compose.project=devices" --filter "label=com.docker.compose.service=gateway" --filter "status=running" -q | grep -q .; then
+    target=http://gateway:8080
+  else
+    target=http://api:8080
+  fi
 fi
 
 docker run --rm -i --network devices_default \

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace DevicesApi.IntegrationTests;
 
@@ -57,5 +59,35 @@ public class PlatformTests(DevicesApiFactory factory) : ApiTestBase(factory)
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         problem.GetProperty("traceId").GetString().ShouldBe(traceId);
+    }
+
+    [Fact]
+    public async Task Root_redirects_to_scalar_when_openapi_is_enabled()
+    {
+        var noRedirect = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await noRedirect.GetAsync("/");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.Headers.Location!.ToString().ShouldBe("/scalar/v1");
+    }
+
+    [Fact]
+    public async Task Disabling_openapi_hides_docs_and_root_redirect()
+    {
+        using var noDocs = Factory.WithWebHostBuilder(b => b.UseSetting("OpenApi:Enabled", "false"));
+        var client = noDocs.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        (await client.GetAsync("/openapi/v1.json")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await client.GetAsync("/scalar/v1")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await client.GetAsync("/")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public void Missing_connection_string_fails_at_startup()
+    {
+        using var misconfigured = Factory.WithWebHostBuilder(b => b.UseSetting("ConnectionStrings:DevicesDb", string.Empty));
+
+        Should.Throw<Exception>(() => misconfigured.CreateClient()).ToString().ShouldContain("DevicesDb");
     }
 }

@@ -119,6 +119,11 @@ public sealed class Device
 
     private static string NormalizeRequired(string? value, string propertyName, int maxLength)
     {
+        if (value is not null && value.Any(char.IsControl))
+        {
+            throw new DomainValidationException(propertyName, $"{propertyName} must not contain control characters.");
+        }
+
         var trimmed = value?.Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
@@ -128,11 +133,6 @@ public sealed class Device
         if (trimmed.Length > maxLength)
         {
             throw new DomainValidationException(propertyName, $"{propertyName} must not exceed {maxLength} characters.");
-        }
-
-        if (trimmed.Any(char.IsControl))
-        {
-            throw new DomainValidationException(propertyName, $"{propertyName} must not contain control characters.");
         }
 
         return trimmed;

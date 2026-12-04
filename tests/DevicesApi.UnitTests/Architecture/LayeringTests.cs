@@ -22,7 +22,9 @@ public class LayeringTests
         var result = AllTypes.That().ResideInNamespace(Domain)
             .ShouldNot().HaveDependencyOnAny(
                 Application, Infrastructure, Api,
-                "Microsoft.EntityFrameworkCore", "Microsoft.AspNetCore", "Npgsql", "FluentValidation", "System.Text.Json")
+                "Microsoft.EntityFrameworkCore", "Microsoft.AspNetCore", "Microsoft.Extensions",
+                "Microsoft.OpenApi", "Microsoft.Net.Http", "Npgsql", "FluentValidation",
+                "OpenTelemetry", "Scalar", "System.Text.Json", "System.Net.Http")
             .GetResult();
 
         result.ShouldSatisfy();
@@ -32,17 +34,27 @@ public class LayeringTests
     public void Application_does_not_depend_on_infrastructure_or_http_endpoints()
     {
         var result = AllTypes.That().ResideInNamespace(Application)
-            .ShouldNot().HaveDependencyOnAny(Infrastructure, Api, "Microsoft.EntityFrameworkCore", "Npgsql")
+            .ShouldNot().HaveDependencyOnAny(
+                Infrastructure, Api, "Microsoft.EntityFrameworkCore", "Npgsql",
+                "OpenTelemetry", "Scalar", "Microsoft.OpenApi")
             .GetResult();
 
         result.ShouldSatisfy();
+
+        // Only the query-string binding DTO uses [FromQuery]; services and domain use cases stay ASP.NET-free.
+        var aspNetLeak = AllTypes.That().ResideInNamespace(Application)
+            .And().DoNotHaveName("DeviceListRequest")
+            .ShouldNot().HaveDependencyOn("Microsoft.AspNetCore")
+            .GetResult();
+
+        aspNetLeak.ShouldSatisfy();
     }
 
     [Fact]
     public void Api_does_not_reach_into_persistence()
     {
         var result = AllTypes.That().ResideInNamespace(Api)
-            .ShouldNot().HaveDependencyOnAny($"{Infrastructure}.Persistence", "Microsoft.EntityFrameworkCore", "Npgsql.NpgsqlConnection")
+            .ShouldNot().HaveDependencyOnAny(Infrastructure, "Microsoft.EntityFrameworkCore", "Npgsql.NpgsqlConnection")
             .GetResult();
 
         result.ShouldSatisfy();
@@ -63,8 +75,7 @@ public class LayeringTests
     {
         var result = AllTypes.That().ResideInNamespaceMatching(@"^DevicesApi\.(Domain|Application)(\.|$)")
             .And().AreClasses().And().AreNotAbstract()
-            .And().DoNotHaveNameEndingWith("Exception")
-            .Should().BeSealed().Or().BeStatic()
+            .Should().BeSealed()
             .GetResult();
 
         result.ShouldSatisfy();

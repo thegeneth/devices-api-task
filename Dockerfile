@@ -21,10 +21,12 @@ RUN dotnet publish src/DevicesApi/DevicesApi.csproj \
 # ---- Migration bundle -------------------------------------------------------
 # Self-contained executable that applies pending EF Core migrations and exits.
 FROM build AS bundle
-RUN dotnet ef migrations bundle \
+ARG TARGETARCH
+RUN rid="$(if [ "$TARGETARCH" = "arm64" ]; then echo linux-arm64; else echo linux-x64; fi)" \
+    && dotnet ef migrations bundle \
     --project src/DevicesApi/DevicesApi.csproj \
     --configuration Release \
-    --self-contained --target-runtime linux-x64 \
+    --self-contained --target-runtime "$rid" \
     --output /bundle/efbundle
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:9.0-noble-chiseled AS migrator

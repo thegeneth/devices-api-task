@@ -17,9 +17,14 @@ internal static class ETags
     public static bool TryParseIfMatch(string? header, out VersionPrecondition? precondition)
     {
         precondition = null;
-        if (string.IsNullOrWhiteSpace(header))
+        if (header is null)
         {
             return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(header))
+        {
+            return false;
         }
 
         if (!EntityTagHeaderValue.TryParseList([header], out var tags) || tags.Count == 0)
@@ -29,7 +34,8 @@ internal static class ETags
 
         if (tags.Any(t => t.Equals(EntityTagHeaderValue.Any)))
         {
-            return true;
+            // RFC 9110 §13.1.1: '*' cannot be combined with entity tags.
+            return tags.Count == 1;
         }
 
         var versions = new HashSet<uint>();
