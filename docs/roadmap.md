@@ -4,11 +4,11 @@ Ordered by value for a production rollout.
 
 ## Next
 
-1. **Upgrade to .NET 10 LTS** (.NET 9 support ends in November 2026). Then move OpenTelemetry to >= 1.15.3 and
+1. **Upgrade to .NET 10 LTS** (moving off the 18-month .NET 9 STS track). Then move OpenTelemetry to >= 1.15.3 and
    remove the two advisory suppressions ([ADR 9](adr/0009-pin-opentelemetry-on-dotnet-9.md)).
 2. **Mandatory authentication with identity.** Replace the optional API key with OAuth2 client credentials (JWT
-   bearer) and scopes (`devices:read`, `devices:write`). Record the actor in the state history and scope
-   idempotency keys per client (threat model R1, I5).
+   bearer) and scopes (`devices:read`, `devices:write`), and record the actor in the state history (threat model R1;
+   per-client idempotency scoping for I5 is already in place whenever authentication is enabled).
 3. **Transactional outbox** for `DeviceStateChanged` events, so other services (billing, provisioning) can react
    to state transitions without polling. The history table already captures the transitions in the same
    transaction.

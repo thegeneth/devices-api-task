@@ -13,7 +13,7 @@ throttled. Every tool runs in a container; nothing needs to be installed locally
 | Images | Trivy 0.65.0 `image` | OS and .NET packages in `devices-api` and `devices-api-migrator` |
 | IaC | Trivy 0.65.0 `config` | Dockerfile and compose misconfigurations |
 | DAST | OWASP ZAP `zap-api-scan.py` (OpenAPI import) | Active scan of every operation: injection, headers, errors, information leaks |
-| Contract fuzzing | Schemathesis (`--checks all`, coverage + fuzzing + stateful phases) | Responses that break the OpenAPI contract, 5xx, accepted invalid input |
+| Contract fuzzing | Schemathesis (exploratory `--checks all`; CI/script checks `not_a_server_error`, `response_schema_conformance`, `content_type_conformance`) | Responses that break the OpenAPI contract, 5xx, accepted invalid input |
 
 ## Findings and resolution
 
@@ -30,10 +30,11 @@ throttled. Every tool runs in a container; nothing needs to be installed locally
 | 9 | Trivy config | `HEALTHCHECK` missing in Dockerfile | Low | Accepted: the chiseled image has no shell or curl; orchestrators probe `/health/live` and `/health/ready` |
 | 10 | gitleaks | Test fixture key in `SecurityTests.cs` | False positive | Allowlisted in `.gitleaks.toml` (test files, `test-key-*` pattern only) |
 
-After the fixes: ZAP 0 failures, 1 informational warning (the Scalar docs page is HTML by design); Schemathesis
-5xx-free across 1,200 generated cases. The remaining Schemathesis reports are expected behaviour that a schema
-cannot express: 412 for made-up ETags, 422 for a reused `Idempotency-Key` with a different body, and 400 for a
-`PATCH` whose fields are all `null`.
+After the fixes: ZAP 0 failures, 1 low-risk warning (Unexpected Content-Type on the Scalar HTML docs page, by
+design) plus 3 informational notices; Schemathesis passed 1,301 / 1,301 cases with 0 server errors on the contract
+checks. Under `--checks all`, the remaining reports are expected behaviour that OpenAPI 3.0 cannot express: 412 for
+made-up ETags, 422 for a reused `Idempotency-Key` with a different body, and 400 for a `PATCH` whose fields are all
+`null`.
 
 ## Accepted risks
 
@@ -46,7 +47,8 @@ binary-incompatible with the .NET 9 runtime: the migrator crashed with `MissingM
 - **GHSA-g94r**: the API installs a W3C trace-context-only propagator (`ObservabilityExtensions`), so the baggage
   parser never processes request headers; the B3/Jaeger propagators are not referenced. Kestrel caps total header
   size at 32 KiB. Covered by `SecurityTests.Telemetry_propagates_only_w3c_trace_context`.
-- **GHSA-4625**: disk retry is never enabled; the API refuses to start if `OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY=disk`.
+- **GHSA-4625**: disk retry is never enabled; when telemetry is enabled, the API refuses to start if
+  `OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY=disk` (covered by `SecurityTests.Otlp_disk_retry_fails_at_startup`).
 - Telemetry is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 Both advisories are suppressed by URL in `Directory.Packages.props` with this justification, so any *new* advisory

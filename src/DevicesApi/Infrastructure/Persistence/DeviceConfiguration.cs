@@ -62,7 +62,15 @@ internal sealed class DeviceStateHistoryConfiguration : IEntityTypeConfiguration
     public void Configure(EntityTypeBuilder<DeviceStateHistoryEntry> builder)
     {
         // No foreign key on purpose: the audit trail must outlive deleted devices.
-        builder.ToTable("device_state_history");
+        builder.ToTable("device_state_history", table =>
+        {
+            table.HasCheckConstraint(
+                "ck_device_state_history_from_state",
+                "from_state IS NULL OR from_state IN ('available', 'in-use', 'inactive')");
+            table.HasCheckConstraint(
+                "ck_device_state_history_to_state",
+                "to_state IN ('available', 'in-use', 'inactive')");
+        });
         builder.HasKey(h => h.Id);
         builder.Property(h => h.Id).HasColumnName("id").UseIdentityAlwaysColumn();
         builder.Property(h => h.DeviceId).HasColumnName("device_id");

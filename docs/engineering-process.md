@@ -27,10 +27,11 @@ How this service was built and how changes are expected to flow.
 
 ## Use of AI assistance
 
-This project was developed with an AI coding assistant (Claude Code) as a pair programmer: drafting code, tests
-and documentation, running the tools and proposing fixes. Commits it contributed to carry a `Co-Authored-By`
-trailer.
+This project was developed using a multi-agent AI workflow — coordinating **Claude**, **Antigravity (AGY)**,
+**Codex** and **Grok** across iterative drafting, independent code/security/infrastructure audits, test-gap
+reviews and documentation refinement, without coupling individual milestones to a single model.
 
-The engineering decisions, their review and the responsibility for the result are the author's. Every claim in
-this repository is backed by something that can be re-run: tests, scan scripts, load scripts and the observability
+The architecture choices, task delegation, final review and responsibility for every line shipped are the
+author's. Every claim in this repository is backed by something that can be re-run: unit, integration and
+architecture tests, `EXPLAIN ANALYZE` query-plan checks, scan scripts, load scripts and the observability
 stack. Measured numbers (coverage, latency, scan results) come from those runs, not from estimates.

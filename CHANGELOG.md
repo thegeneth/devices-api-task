@@ -36,3 +36,6 @@ First release.
 - Accepted, mitigated advisories in OpenTelemetry 1.12.0 (GHSA-4625-4j76-fww9, GHSA-g94r-2vxg-569j) until the
   .NET 10 upgrade. See `docs/security/report.md`.
 
+[Unreleased]: https://github.com/thegeneth/devices-api-task/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/thegeneth/devices-api-task/releases/tag/v1.0.0
+

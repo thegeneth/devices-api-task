@@ -19,5 +19,5 @@ audit warnings as errors.
 ## Consequences
 
 - Telemetry works on .NET 9 with the risk documented in `docs/security/report.md`.
-- The suppressions must be removed when moving to .NET 10 LTS (.NET 9 support ends in November 2026), which is the
+- The suppressions must be removed when moving to .NET 10 LTS (replacing the 18-month .NET 9 STS track), which is the
   first item on the roadmap.

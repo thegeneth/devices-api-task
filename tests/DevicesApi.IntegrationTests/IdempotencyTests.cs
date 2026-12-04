@@ -59,7 +59,7 @@ public class IdempotencyTests(DevicesApiFactory factory) : ApiTestBase(factory)
         var key = Guid.NewGuid().ToString();
         var body = new CreateDeviceRequest("Race", UniqueBrand());
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, 25).Select(_ => PostAsync(key, body)));
+        var responses = await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => PostAsync(key, body)));
 
         responses.ShouldAllBe(r => r.StatusCode == HttpStatusCode.Created);
         responses.Select(r => r.Headers.Location).Distinct().ShouldHaveSingleItem();
@@ -232,5 +232,44 @@ public class IdempotencyTests(DevicesApiFactory factory) : ApiTestBase(factory)
         resB.Headers.Contains("Idempotent-Replayed").ShouldBeFalse();
         (await resA.Content.ReadAsAsync<DeviceResponse>())!.Id
             .ShouldNotBe((await resB.Content.ReadAsAsync<DeviceResponse>())!.Id);
+    }
+
+    [Fact]
+    public async Task Cleanup_service_purges_expired_keys_and_keeps_active_ones()
+    {
+        var expiredKey = $"expired-{Guid.NewGuid():N}";
+        var activeKey = $"active-{Guid.NewGuid():N}";
+        await PostAsync(expiredKey, new CreateDeviceRequest("Old", UniqueBrand()));
+        await PostAsync(activeKey, new CreateDeviceRequest("Fresh", UniqueBrand()));
+
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE idempotency_keys SET expires_at = now() - interval '1 hour' WHERE key = {expiredKey}");
+        }
+
+        // Starting a host with a short cleanup interval triggers IdempotencyCleanupService immediately.
+        using var cleaner = Factory.WithWebHostBuilder(b => b.UseSetting("Idempotency:CleanupInterval", "00:00:00.050"));
+        _ = cleaner.CreateClient();
+
+        var purged = false;
+        for (var i = 0; i < 40 && !purged; i++)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            purged = !await db.IdempotencyKeys.AsNoTracking().AnyAsync(k => k.Key == expiredKey);
+            if (!purged)
+            {
+                await Task.Delay(50);
+            }
+        }
+
+        purged.ShouldBeTrue();
+        await using (var verify = Factory.Services.CreateAsyncScope())
+        {
+            var db = verify.ServiceProvider.GetRequiredService<AppDbContext>();
+            (await db.IdempotencyKeys.AsNoTracking().AnyAsync(k => k.Key == activeKey)).ShouldBeTrue();
+        }
     }
 }

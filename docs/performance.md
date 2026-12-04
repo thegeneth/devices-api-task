@@ -57,12 +57,20 @@ lost nothing: the readiness probe turns unhealthy on shutdown, in-flight request
 idempotent requests on another replica (`proxy_next_upstream`). Non-idempotent requests are not retried by the
 gateway; clients retry `POST` safely with `Idempotency-Key`.
 
+## Query plan verification (`EXPLAIN ANALYZE`)
+
+Because `brand` uses the non-deterministic ICU collation `case_insensitive` (`und-u-ks-level2`), exact
+case-insensitive equality (`WHERE brand = 'apple'`) uses the regular B-tree index `ix_devices_brand` rather than
+falling back to a sequential scan (`ILIKE` / `LOWER(brand)`). This is verified automatically against PostgreSQL 17
+in `DatabaseTests.Brand_filter_uses_case_insensitive_btree_index` (2,000 rows, `ANALYZE devices`, `EXPLAIN ANALYZE`
+asserting `ix_devices_brand` in the execution plan).
+
 ## What the observability stack showed
 
 With `docker-compose.observability.yml`, the Grafana dashboard tracks the same runs: request rate and latency
 per route and replica, error ratio against the SLO, business metrics (`devices_rule_violations_total`,
 `devices_concurrency_conflicts_total`, `devices_idempotent_replays_total`, inventory per state), and database
-spans per request in Tempo. During the contention run the `ConcurrencyConflictsSpike` alert went to *pending*, as
+spans per request in Tempo. During the contention run the `DevicesApiConcurrencyConflictsSpike` alert went to *pending*, as
 designed.
 
 ## Next steps

@@ -11,13 +11,27 @@ updates:
       test:
         patterns: ["xunit*", "Microsoft.NET.Test.Sdk", "coverlet*", "Shouldly", "NSubstitute", "Testcontainers*"]
     ignore:
-      # Versions >= 1.15 need System.Diagnostics.DiagnosticSource 10 (.NET 10). See docs/adr/0009.
+      # Versions >= 1.15 need System.Diagnostics.DiagnosticSource 10 (.NET 10). See docs/adr/0009-pin-opentelemetry-on-dotnet-9.md.
       - dependency-name: "OpenTelemetry*"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # Stay on the .NET 9 major band until the planned .NET 10 LTS upgrade (docs/roadmap.md).
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql.EntityFrameworkCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "mcr.microsoft.com/dotnet/*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker-compose
     directory: /

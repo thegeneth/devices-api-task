@@ -20,5 +20,6 @@ creates duplicates. `PUT`, `PATCH` and `DELETE` are already safe to retry with `
 
 - Works across any number of stateless replicas without Redis.
 - One extra indexed write per keyed `POST`.
-- Keys are global, not per client. Once authentication is mandatory, the client id should become part of the key
-  scope (see the threat model, I5).
+- Keys are scoped per authenticated client (`devices.create:<client>`) when API key authentication is enabled,
+  preventing cross-client replay or key probing (threat model I5). When authentication is off, keys share the
+  global `devices.create` scope.

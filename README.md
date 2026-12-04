@@ -58,9 +58,9 @@ Base path `/api/v1/devices`. Errors are [RFC 9457](https://www.rfc-editor.org/rf
 | `POST` | `/api/v1/devices` | Create (optional `Idempotency-Key`) | `201` + `Location`, `ETag` | `400` `413` `415` `422` |
 | `GET` | `/api/v1/devices` | List, filter by `brand` and/or `state`, paged | `200` | `400` |
 | `GET` | `/api/v1/devices/{id}` | Fetch one (`If-None-Match` supported) | `200` / `304` | `404` |
-| `PUT` | `/api/v1/devices/{id}` | Full update: `name`, `brand`, `state` required | `200` | `400` `404` `409` `412` `428` |
-| `PATCH` | `/api/v1/devices/{id}` | Partial update: only fields sent change | `200` | `400` `404` `409` `412` `428` |
-| `DELETE` | `/api/v1/devices/{id}` | Delete | `204` | `404` `409` `412` `428` |
+| `PUT` | `/api/v1/devices/{id}` | Full update: `name`, `brand`, `state` required | `200` + `ETag` | `400` `404` `409` `412` `413` `415` `428` |
+| `PATCH` | `/api/v1/devices/{id}` | Partial update: only fields sent change | `200` + `ETag` | `400` `404` `409` `412` `413` `415` `428` |
+| `DELETE` | `/api/v1/devices/{id}` | Delete | `204` | `400` `404` `409` `412` `428` |
 | `GET` | `/api/v1/devices/{id}/history` | State transitions of a device | `200` | `404` |
 
 Every route can also return `429` (rate limit, with `Retry-After`) and, when API keys are enabled, `401`.
@@ -163,10 +163,12 @@ More: [docs/architecture.md](docs/architecture.md).
 dotnet test
 ```
 
-- **Unit tests** (98): domain rules, state parsing, service orchestration, validators, architecture rules.
-- **Integration tests** (101): the real application over HTTP against PostgreSQL: every endpoint and error
-  contract, conditional requests, idempotency under 25 concurrent duplicates, database guards with raw SQL,
-  migrations rolled back and re-applied, security headers and API keys, rate limiting and limits, the OpenAPI
+- **Unit tests** (105): domain rules, state parsing, service orchestration, validators, error handling, observability sampler, shutdown probe, architecture rules.
+- **Integration tests** (129): the real application over HTTP against PostgreSQL: every endpoint and error
+  contract, conditional requests (including parallel PATCH-vs-PATCH races), idempotency under 50 concurrent duplicates
+  (plus expiration, background cleanup, rollback, rolling-upgrade replay and per-client isolation), database guards
+  with raw SQL (including `EXPLAIN ANALYZE` index verification), migrations rolled back and re-applied, security
+  headers and API keys, rate limiting (with health probes exempt), forwarded headers, timeouts and limits, the OpenAPI
   snapshot.
 
 Integration tests start a disposable `postgres:17-alpine` with [Testcontainers](https://dotnet.testcontainers.org/)
@@ -176,10 +178,10 @@ Integration tests start a disposable `postgres:17-alpine` with [Testcontainers](
 DEVICES_TEST_CONNECTION_STRING="Host=localhost;Port=5432;Username=postgres;Password=postgres" dotnet test
 ```
 
-Coverage (generated code excluded) is **97.8% of lines and 92.3% of branches** (unit and integration combined):
+Coverage (generated code excluded) is **99.9% of lines and 95.6% of branches** (unit and integration combined, Release build):
 
 ```bash
-dotnet test --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory artifacts/coverage
+dotnet test --configuration Release --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory artifacts/coverage
 ```
 
 Beyond unit and integration tests:
@@ -227,6 +229,7 @@ Settings use standard .NET configuration; in containers set them as environment 
 | `Authentication__Enabled` | `false` | Require `X-Api-Key` on the API routes |
 | `Authentication__KeyHashes__<client>` | none | SHA-256 (hex) of each client's key; startup fails if enabled without keys |
 | `Idempotency__Retention` | `1.00:00:00` | How long idempotency keys are kept |
+| `Idempotency__CleanupInterval` | `01:00:00` | How often expired idempotency keys are purged |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (telemetry off) | Enables OpenTelemetry export over OTLP |
 
 Database migrations: `dotnet tool restore`, then

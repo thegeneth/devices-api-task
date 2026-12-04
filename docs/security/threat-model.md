@@ -49,7 +49,7 @@ flowchart LR
 | I2 | Server fingerprinting | TB1 | `Server` header removed (Kestrel), `server_tokens off` (nginx) | Mitigated |
 | I3 | Browser-side leaks (sniffing, framing, referrer) | TB1 | `nosniff`, `X-Frame-Options: DENY`, CSP `default-src 'none'`, `Referrer-Policy: no-referrer`, COOP/CORP | Mitigated |
 | I4 | Secrets in the repository | Repo | `.env` ignored; only `.env.example` committed; gitleaks clean | Mitigated |
-| I5 | Idempotent replay disclosing another client's response | API | Keys are scoped to the operation and bound to a SHA-256 of the body (different body returns 422). Keys are not yet scoped per client | Partial: scope keys by client id once authentication is mandatory |
+| I5 | Idempotent replay disclosing another client's response | API | Keys are bound to a SHA-256 of the body (different body returns 422), duplicate headers are rejected (400), and keys are scoped per authenticated client (`devices.create:<client>`) when authentication is enabled | Mitigated (when auth is enabled) |
 | D1 | Request flooding | TB1 | Per-IP fixed-window rate limit (429 + `Retry-After`), request timeouts | Mitigated per instance (see ADR on rate limiting) |
 | D2 | Large or slow bodies | TB1 | 32 KiB body limit at nginx and Kestrel (+ `Content-Length` guard), Kestrel header limits, request timeout | Mitigated |
 | D3 | Unbounded queries | API | Mandatory paging (max 100 per page, max page 1,000,000; offsets beyond the total short-circuit) | Mitigated |

@@ -64,6 +64,19 @@ public class DatabaseTests(DevicesApiFactory factory)
     }
 
     [Fact]
+    public async Task Invalid_history_state_is_rejected_by_check_constraint()
+    {
+        var id = await SeedAsync();
+
+        var ex = await Should.ThrowAsync<PostgresException>(() =>
+            ExecuteSqlAsync(
+                "INSERT INTO device_state_history (device_id, from_state, to_state, changed_at) VALUES (@id, NULL, 'broken', now())",
+                id));
+
+        ex.ConstraintName.ShouldBe("ck_device_state_history_to_state");
+    }
+
+    [Fact]
     public async Task Creation_time_cannot_be_modified_through_ef()
     {
         await using var scope = factory.Services.CreateAsyncScope();
@@ -184,5 +197,45 @@ public class DatabaseTests(DevicesApiFactory factory)
         after[DeviceState.Available].ShouldBe(before[DeviceState.Available] + 1);
         after[DeviceState.InUse].ShouldBe(before[DeviceState.InUse] + 1);
         after[DeviceState.Inactive].ShouldBe(before[DeviceState.Inactive] + 1);
+    }
+
+    [Fact]
+    public async Task Brand_filter_uses_case_insensitive_btree_index()
+    {
+        var connectionString = await factory.CreateEmptyDatabaseAsync();
+        try
+        {
+            var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options;
+            await using var db = new AppDbContext(options);
+            await db.Database.MigrateAsync();
+
+            // Seed enough rows across distinct brands so the PostgreSQL planner prefers an index scan over a seq scan.
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                INSERT INTO devices (id, name, brand, state, creation_time, updated_at)
+                SELECT gen_random_uuid(), 'Device ' || g, 'Brand-' || (g % 200), 'available', now(), now()
+                FROM generate_series(1, 2000) AS g;
+                ANALYZE devices;
+                """);
+
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                "EXPLAIN (ANALYZE, FORMAT TEXT) SELECT id, name, brand FROM devices WHERE brand = 'brand-42'",
+                connection);
+            var lines = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                lines.Add(reader.GetString(0));
+            }
+
+            var plan = string.Join('\n', lines);
+            plan.ShouldContain("ix_devices_brand");
+        }
+        finally
+        {
+            await factory.DropDatabaseAsync(connectionString);
+        }
     }
 }

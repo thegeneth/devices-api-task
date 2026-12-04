@@ -66,7 +66,8 @@ Dependency rules are enforced by tests (`tests/DevicesApi.UnitTests/Architecture
 
 `PATCH /api/v1/devices/{id}` with `If-Match: "812"`:
 
-1. Middleware: security headers, rate limit (429), request timeout, body size guard (413), API key (401) if enabled.
+1. Middleware: security headers, exception handler, forwarded headers (if trusted), body size guard (413),
+   rate limit (429), request timeout (503), and API key authentication (401) if enabled.
 2. The JSON body is deserialized strictly (unknown members and numeric states are rejected) and validated (400).
 3. `DeviceService` loads the device with tracking (404 if missing) and checks the precondition against the current
    `xmin` (412 if stale).

@@ -170,4 +170,32 @@ public class ConditionalRequestTests(DevicesApiFactory factory) : ApiTestBase(fa
         (await client.SendAsync(deleteRequest)).StatusCode.ShouldBe((HttpStatusCode)428);
         (await GetAsync(device.Id)).Name.ShouldBe("Strict");
     }
+
+    [Fact]
+    public async Task Whitespace_if_match_returns_400_when_precondition_is_optional()
+    {
+        var device = await CreateAsync("Optional", UniqueBrand());
+        using var request = new HttpRequestMessage(HttpMethod.Patch, $"{Url}/{device.Id}")
+        {
+            Content = Json("""{ "name": "X" }"""),
+        };
+        request.Headers.TryAddWithoutValidation("If-Match", "   ");
+
+        var response = await Client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Parallel_patch_race_with_same_etag_allows_exactly_one_winner()
+    {
+        var device = await CreateAsync("Contended", UniqueBrand());
+        var etag = await GetETagAsync(device.Id);
+
+        var results = await Task.WhenAll(
+            SendAsync(HttpMethod.Patch, $"{Url}/{device.Id}", Json("""{ "name": "WinnerA" }"""), ("If-Match", etag)),
+            SendAsync(HttpMethod.Patch, $"{Url}/{device.Id}", Json("""{ "name": "WinnerB" }"""), ("If-Match", etag)));
+
+        results.Select(r => r.StatusCode).ShouldBe([HttpStatusCode.OK, HttpStatusCode.PreconditionFailed], ignoreOrder: true);
+    }
 }
