@@ -17,7 +17,11 @@ public static class DeviceEndpoints
 
     public static IEndpointRouteBuilder MapDeviceEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup(BasePath).WithTags("Devices");
+        var group = app.MapGroup(BasePath)
+            .WithTags("Devices")
+            .RequireAuthorization(Security.ApiKeyAuthenticationExtensions.PolicyName)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         group.MapPost("/", CreateAsync)
             .WithName("CreateDevice")

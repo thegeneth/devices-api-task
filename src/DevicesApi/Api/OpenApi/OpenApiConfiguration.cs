@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
+using DevicesApi.Api.Security;
 using DevicesApi.Domain;
 using Microsoft.AspNetCore.OpenApi;
+using Microsoft.Extensions.Options;
 using Microsoft.OpenApi.Any;
 using Microsoft.OpenApi.Models;
 
@@ -12,7 +14,7 @@ internal static class OpenApiConfiguration
     public static IServiceCollection AddDevicesOpenApi(this IServiceCollection services) =>
         services.AddOpenApi(options =>
         {
-            options.AddDocumentTransformer((document, _, _) =>
+            options.AddDocumentTransformer((document, context, _) =>
             {
                 document.Info = new OpenApiInfo
                 {
@@ -29,6 +31,23 @@ internal static class OpenApiConfiguration
 
                 // Servers are relative to wherever the document is served from; never bake in a host.
                 document.Servers = [];
+
+                var apiKeys = context.ApplicationServices.GetRequiredService<IOptions<ApiKeyOptions>>().Value;
+                if (apiKeys.Enabled)
+                {
+                    var scheme = new OpenApiSecurityScheme
+                    {
+                        Type = SecuritySchemeType.ApiKey,
+                        In = ParameterLocation.Header,
+                        Name = ApiKeyAuthenticationHandler.HeaderName,
+                        Description = "API key issued to the client.",
+                        Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = ApiKeyAuthenticationHandler.SchemeName },
+                    };
+                    document.Components ??= new OpenApiComponents();
+                    document.Components.SecuritySchemes[ApiKeyAuthenticationHandler.SchemeName] = scheme;
+                    document.SecurityRequirements = [new OpenApiSecurityRequirement { [scheme] = [] }];
+                }
+
                 return Task.CompletedTask;
             });
 

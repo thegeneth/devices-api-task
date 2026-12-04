@@ -6,6 +6,7 @@ using DevicesApi.Api.ErrorHandling;
 using DevicesApi.Api.Hosting;
 using DevicesApi.Api.Http;
 using DevicesApi.Api.OpenApi;
+using DevicesApi.Api.Security;
 using DevicesApi.Application;
 using DevicesApi.Application.Validation;
 using DevicesApi.Infrastructure;
@@ -49,14 +50,20 @@ builder.AddObservability();
 // --- Running as one of many replicas: limits, timeouts, proxy headers, graceful shutdown.
 builder.AddTrafficManagement();
 
+// --- Security: optional API-key authentication (off by default).
+builder.AddApiKeyAuthentication();
+
 // --- API documentation.
 builder.Services.AddDevicesOpenApi();
 
 var app = builder.Build();
 
+app.UseSecurityHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseTrafficManagement();
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Configuration.GetValue("OpenApi:Enabled", defaultValue: false))
 {
