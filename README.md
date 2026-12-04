@@ -1,128 +1,237 @@
 # Devices API
 
-A production-ready REST API for managing device resources, built with .NET 9 and C# 13.
+A REST API to persist and manage **device** resources, built with **.NET 9 / C# 13**, ASP.NET Core minimal APIs,
+EF Core and PostgreSQL.
 
-## Features
+- [Quick start](#quick-start)
+- [API](#api)
+- [Domain rules](#domain-rules)
+- [Architecture](#architecture)
+- [Testing](#testing)
+- [Configuration](#configuration)
+- [Design decisions](#design-decisions)
+- [Known limitations and future improvements](#known-limitations-and-future-improvements)
 
-- Full CRUD operations for devices
-- Full and partial updates
-- Optional pagination on list endpoints (`?page=1&pageSize=20`)
-- Domain validations:
-  - Creation time is immutable
-  - Name and Brand cannot be changed when device is in use
-  - In-use devices cannot be deleted
-- PostgreSQL persistence
-- OpenAPI / Swagger documentation
-- Containerized with Docker Compose
-- Health checks
-- Structured error handling
+## Quick start
 
-## Tech Stack
+### Docker (recommended)
 
-- .NET 9 / C# 13
-- ASP.NET Core Minimal APIs
-- Entity Framework Core + PostgreSQL
-- FluentValidation
-- Swagger / OpenAPI
-- Docker & Docker Compose
-
-## Prerequisites
-
-- Docker & Docker Compose
-- (Optional) .NET 9 SDK for local development
-
-## Running the Application
-
-### With Docker Compose (Recommended)
+Requirements: Docker with Compose v2.
 
 ```bash
 docker compose up --build
 ```
 
-The API will be available at: `http://localhost:8080`
+| URL | What |
+|-----|------|
+| http://localhost:8080/scalar/v1 | Interactive API reference (Scalar UI) |
+| http://localhost:8080/openapi/v1.json | OpenAPI 3 document |
+| http://localhost:8080/health/live | Liveness probe |
+| http://localhost:8080/health/ready | Readiness probe (checks the database) |
 
-Swagger UI: `http://localhost:8080/swagger`
+Compose starts PostgreSQL 17 and the API; the schema is created by EF Core migrations at startup.
+Stop with `docker compose down` (add `-v` to also delete the database volume).
 
-Health check: `http://localhost:8080/health`
+### Locally with the .NET SDK
 
-### Local Development (requires .NET 9 SDK + PostgreSQL)
+Requirements: .NET 9 SDK and a PostgreSQL server (12+ with ICU support, which the official images and installers have).
 
-1. Update `appsettings.Development.json` with your connection string if needed.
-2. Run migrations or rely on `EnsureCreated`.
-3. `dotnet run --project src/DevicesApi`
+```bash
+# Start only the database
+docker compose up -d postgres
 
-## API Endpoints
+# Run the API (Development environment applies migrations automatically)
+dotnet run --project src/DevicesApi
+```
 
-| Method | Endpoint                  | Description                  |
-|--------|---------------------------|------------------------------|
-| POST   | `/api/devices`            | Create a new device          |
-| GET    | `/api/devices`            | List all devices             |
-| GET    | `/api/devices/{id}`       | Get a single device          |
-| GET    | `/api/devices/brand/{brand}` | Filter by brand           |
-| GET    | `/api/devices/state/{state}` | Filter by state          |
-| PUT    | `/api/devices/{id}`       | Full/partial update          |
-| PATCH  | `/api/devices/{id}`       | Partial update               |
-| DELETE | `/api/devices/{id}`       | Delete a device              |
+The default connection string (`src/DevicesApi/appsettings.json`) points to `localhost:5432`. Override it with the
+`ConnectionStrings__DevicesDb` environment variable or user secrets.
 
-### Example Requests
+Sample requests: [`src/DevicesApi/DevicesApi.http`](src/DevicesApi/DevicesApi.http).
 
-**Create:**
+## API
+
+Base path: `/api/v1/devices`. The full contract is in the OpenAPI document (also committed at
+[`docs/openapi.json`](docs/openapi.json)).
+
+| Method | Path | Description | Success | Errors |
+|--------|------|-------------|---------|--------|
+| `POST` | `/api/v1/devices` | Create a device | `201` + `Location` | `400` |
+| `GET` | `/api/v1/devices/{id}` | Fetch a single device | `200` | `404` |
+| `GET` | `/api/v1/devices` | Fetch all devices (paged) | `200` | `400` |
+| `GET` | `/api/v1/devices?brand={brand}` | Fetch devices by brand (case-insensitive) | `200` | `400` |
+| `GET` | `/api/v1/devices?state={state}` | Fetch devices by state | `200` | `400` |
+| `PUT` | `/api/v1/devices/{id}` | Full update (name, brand and state required) | `200` | `400`, `404`, `409` |
+| `PATCH` | `/api/v1/devices/{id}` | Partial update (only supplied fields change) | `200` | `400`, `404`, `409` |
+| `DELETE` | `/api/v1/devices/{id}` | Delete a device | `204` | `404`, `409` |
+
+`brand` and `state` can be combined. Paging: `page` (default `1`) and `pageSize` (default `20`, max `100`).
+Results are ordered by creation time, newest first.
+
+### Representation
+
 ```json
-POST /api/devices
 {
+  "id": "01939a3c-7a4e-7b8a-9a51-2f0b6f0c1a2b",
   "name": "iPhone 16",
   "brand": "Apple",
-  "state": "Available"
+  "state": "in-use",
+  "creationTime": "2026-12-04T13:35:02.206478+00:00"
 }
 ```
 
-**Update (partial):**
+- `state` is one of `available`, `in-use`, `inactive` (strings; numeric values are rejected).
+  On create it is optional and defaults to `available`.
+- `id` and `creationTime` are generated by the server. `creationTime` is UTC and is ignored if sent by a client.
+
+List responses are wrapped in a page envelope:
+
 ```json
-PUT /api/devices/{id}
-{
-  "state": "InUse"
-}
+{ "items": [ ... ], "page": 1, "pageSize": 20, "totalCount": 42, "totalPages": 3 }
 ```
+
+### Errors
+
+All errors use [RFC 9457 problem details](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+json`)
+and include a `traceId` for log correlation.
+
+| Status | When |
+|--------|------|
+| `400` | Validation failure (with an `errors` map per field), malformed JSON, unknown `state` value, invalid paging |
+| `404` | Device does not exist |
+| `409` | Domain rule violated (device in use) or a concurrent modification was detected |
+| `500` | Unexpected error (details are logged, never returned) |
+
+## Domain rules
+
+| Rule | Where it is enforced |
+|------|----------------------|
+| Creation time cannot be updated | `Device.CreationTime` has no setter outside construction; no request contract contains it; EF Core is configured to throw if the column is ever modified |
+| Name and brand cannot be updated while the device is in use | `Device.Update` → `409 Conflict` |
+| In-use devices cannot be deleted | `Device.EnsureCanBeDeleted` → `409 Conflict` |
+
+Interpretation choices (documented because the specification leaves them open):
+
+- The "in use" rule is evaluated against the state the device has **before** the request. A single request cannot
+  release a device *and* rename it; release it first (`PATCH {"state":"available"}`), then rename it.
+- Sending the *current* name/brand of an in-use device is not a change and is accepted, so a client can `PUT` the
+  full representation back while only changing the state.
+- Moving a device *into* `in-use` while renaming it in the same request is allowed (it was not in use yet).
+
+## Architecture
+
+Single deployable, organized in layers with dependencies pointing inwards:
+
+```
+src/DevicesApi/
+├── Domain/            Device aggregate, DeviceState, domain exceptions (no framework dependencies)
+├── Application/       Use cases (DeviceService), contracts/DTOs, validators, repository abstraction
+├── Infrastructure/    EF Core DbContext, mappings, repository, migrations, DI registration
+├── Api/               Minimal API endpoints, validation filter, global exception handler
+└── Program.cs         Composition root
+tests/
+├── DevicesApi.UnitTests/         Domain, service and validator tests (no I/O)
+└── DevicesApi.IntegrationTests/  Full HTTP pipeline against a real PostgreSQL database
+```
+
+Patterns used: rich domain model (aggregate guards its invariants), repository + unit of work (EF `DbContext`),
+thin application service, request validation via an endpoint filter, centralized exception → problem details mapping,
+options/configuration binding, dependency injection, `TimeProvider` for testable time.
 
 ## Testing
-
-Tests are located in `tests/DevicesApi.Tests`.
 
 ```bash
 dotnet test
 ```
 
-The test project uses xUnit and covers service layer validations and basic repository behavior.
+- **Unit tests** (60): domain rules, state parsing, service orchestration (NSubstitute), validators.
+- **Integration tests** (33): spin up the real application with `WebApplicationFactory` and exercise every endpoint
+  over HTTP against PostgreSQL, including error contracts, filters, paging, case-insensitive brand search,
+  optimistic concurrency, health checks and the OpenAPI document.
 
-## Future Improvements
+Integration tests need a PostgreSQL server. By default they start a disposable `postgres:17-alpine` container with
+[Testcontainers](https://dotnet.testcontainers.org/) (Docker required). Without Docker, point them to any server; a
+temporary database is created and dropped automatically:
 
-- Add proper EF Core migrations instead of `EnsureCreated`
-- Implement JsonPatch for true PATCH semantics
-- Add pagination, sorting, and filtering on list endpoints
-- Authentication & Authorization (JWT / API Keys)
-- Caching (Redis) for read-heavy endpoints
-- Structured logging with Serilog + correlation IDs
-- Rate limiting
-- Integration tests using Testcontainers
-- Soft delete support
-- Audit fields (UpdatedAt, CreatedBy, etc.)
-- API versioning
-- Observability (OpenTelemetry)
-
-## Project Structure
-
-```
-src/DevicesApi/
-├── Data/           # DbContext & Repository
-├── Endpoints/      # Minimal API endpoints
-├── Middleware/     # Exception handling
-├── Models/         # Domain & DTOs
-├── Services/       # Business logic
-├── Validators/     # FluentValidation
-├── Program.cs
-└── Dockerfile
+```bash
+# bash
+DEVICES_TEST_CONNECTION_STRING="Host=localhost;Port=5432;Username=postgres;Password=postgres" dotnet test
+# PowerShell
+$env:DEVICES_TEST_CONNECTION_STRING="Host=localhost;Port=5432;Username=postgres;Password=postgres"; dotnet test
 ```
 
-## License
+Coverage (Coverlet):
 
-This project is provided as a coding challenge solution.
+```bash
+dotnet test --collect:"XPlat Code Coverage"
+```
+
+Current line coverage is ~92% (migrations excluded). CI (`.github/workflows/ci.yml`) builds, runs all tests with
+coverage and builds the Docker image on every push and pull request.
+
+## Configuration
+
+| Key (env var form) | Default | Description |
+|--------------------|---------|-------------|
+| `ConnectionStrings__DevicesDb` | `Host=localhost;Port=5432;Database=devicesdb;...` | PostgreSQL connection string |
+| `Database__MigrateOnStartup` | `false` (`true` in Development and Compose) | Apply EF Core migrations on startup |
+| `OpenApi__Enabled` | `true` | Expose `/openapi/v1.json` and the Scalar UI |
+| `Logging__Console__FormatterName` | `simple` (`json` in Compose) | Console log format |
+
+The Compose database password can be overridden with a `POSTGRES_PASSWORD` environment variable / `.env` file.
+
+### Database migrations
+
+Migrations live in `src/DevicesApi/Infrastructure/Persistence/Migrations`. The EF Core CLI is pinned in the local tool
+manifest:
+
+```bash
+dotnet tool restore
+dotnet ef migrations add <Name> -p src/DevicesApi -o Infrastructure/Persistence/Migrations
+dotnet ef migrations script -p src/DevicesApi --idempotent   # SQL for a DBA / pipeline
+```
+
+## Design decisions
+
+- **PostgreSQL** as the store. `brand` uses a non-deterministic ICU collation, so brand lookups are case-insensitive
+  **and** still served by a regular B-tree index (`ix_devices_brand`). `state` and `(creation_time, id)` are indexed
+  for filtering and stable ordering.
+- **Optimistic concurrency** through PostgreSQL's `xmin` system column. Without it, two concurrent requests could
+  interleave (one marks the device in use, the other renames it) and break the domain rule; now the second write
+  fails with `409`.
+- **UUIDv7 ids** (`Guid.CreateVersion7`): globally unique, generated in the app, and time-ordered so the primary key
+  index does not fragment like random GUIDs.
+- **Creation time** comes from an injected `TimeProvider` and is truncated to microseconds (PostgreSQL precision) so
+  the value returned by `POST` is identical to the one read back later.
+- **PUT vs PATCH**: `PUT` is a full replacement and requires every mutable field; `PATCH` changes only what is sent.
+  Both go through the same domain method, so the rules cannot diverge.
+- **Filters as query parameters** on the collection (`?brand=&state=`) instead of separate routes: idiomatic REST,
+  combinable, and paged by default so "fetch all" cannot return an unbounded result set.
+- **Enums as strings** (`in-use`) on the wire and in the database — readable, and reordering enum members can never
+  corrupt data.
+- **Container**: multi-stage build, restore layer cached, runtime on the *chiseled* ASP.NET image (no shell or package
+  manager, non-root user).
+- **Build hygiene**: central package management, nullable reference types, warnings as errors, .NET analyzers.
+
+## Known limitations and future improvements
+
+- **Expected errors use exceptions.** Domain/not-found errors are thrown and mapped centrally. That keeps endpoints
+  small, but a `Result<T>` type would avoid the exception cost on hot error paths.
+- **Migrations on startup** are convenient but not safe with several replicas starting at once. In production, run
+  `dotnet ef migrations bundle` / an idempotent SQL script as a separate deployment step and keep
+  `Database__MigrateOnStartup=false`.
+- **No authentication/authorization.** Add JWT bearer (or API keys) plus authorization policies before exposing it.
+- **ETags / `If-Match`.** Concurrency is detected server-side; exposing the `xmin` version as an `ETag` would let
+  clients do conditional updates and avoid lost updates across read-modify-write cycles.
+- **Offset pagination** degrades on very large tables; keyset (cursor) pagination on `(creation_time, id)` would scale
+  better (the index already supports it).
+- **PATCH semantics**: `null` means "leave unchanged". Fine today because no field is nullable; a JSON Merge Patch
+  (RFC 7396) media type would be stricter if nullable fields are added.
+- **Observability**: add OpenTelemetry traces/metrics (ASP.NET Core, EF Core, Npgsql instrumentation) and export
+  to a collector.
+- **Resilience and abuse protection**: rate limiting (`Microsoft.AspNetCore.RateLimiting`), request timeouts and output
+  caching for read endpoints.
+- **Audit trail**: `UpdatedAt` / `UpdatedBy` columns or domain events for state transitions.
+- **Secrets**: the Compose file uses a development password; use a secret store in real environments.
+- **No container `HEALTHCHECK`**: the chiseled image has no shell/curl; orchestrators should use `/health/live` and
+  `/health/ready` probes.
