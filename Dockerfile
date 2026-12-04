@@ -29,7 +29,7 @@ RUN rid="$(if [ "$TARGETARCH" = "arm64" ]; then echo linux-arm64; else echo linu
     --self-contained --target-runtime "$rid" \
     --output /bundle/efbundle
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:9.0-noble-chiseled AS migrator
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled AS migrator
 WORKDIR /bundle
 COPY --from=bundle /bundle/efbundle .
 USER $APP_UID
