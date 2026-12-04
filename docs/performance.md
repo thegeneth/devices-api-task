@@ -1,6 +1,6 @@
 # Performance and resilience
 
-All scenarios are [k6](https://k6.io) scripts in [`tests/load`](../tests/load), run from a container on the Compose
+All scenarios are [k6](https://k6.io) scripts in `tests/load`, run from a container on the Compose
 network with `scripts/k6.sh` (no local install). Rate limiting is disabled for these runs
 (`RATE_LIMIT_PERMITS=0`), otherwise a single load generator IP is throttled by design.
 
