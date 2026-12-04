@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using DevicesApi.Api;
 using DevicesApi.Api.Endpoints;
 using DevicesApi.Api.ErrorHandling;
+using DevicesApi.Api.Hosting;
 using DevicesApi.Api.Http;
 using DevicesApi.Api.OpenApi;
 using DevicesApi.Application;
@@ -42,6 +43,9 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateDeviceRequestValidato
 builder.Services.AddOptions<ConcurrencyOptions>().BindConfiguration(ConcurrencyOptions.SectionName);
 builder.Services.AddPersistence(builder.Configuration);
 
+// --- Running as one of many replicas: limits, timeouts, proxy headers, graceful shutdown.
+builder.AddTrafficManagement();
+
 // --- API documentation.
 builder.Services.AddDevicesOpenApi();
 
@@ -49,6 +53,7 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseTrafficManagement();
 
 if (app.Configuration.GetValue("OpenApi:Enabled", defaultValue: false))
 {

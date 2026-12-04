@@ -1,41 +1,69 @@
-# Local environment: PostgreSQL + Devices API.
+# Local environment: PostgreSQL + migrator + Devices API.
 #   docker compose up --build
-# API:  http://localhost:8080  (docs at /scalar/v1, OpenAPI at /openapi/v1.json)
+# API: http://localhost:8080 (docs at /scalar/v1, OpenAPI at /openapi/v1.json)
+#
+# Overlays:
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up --build          (3 replicas + nginx)
+#   docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build  (Grafana stack)
+#
+# Passwords below are development defaults; override them in a .env file (see .env.example).
+
+name: devices
+
+x-api-environment: &api-environment
+  ASPNETCORE_ENVIRONMENT: Production
+  ConnectionStrings__DevicesDb: Host=postgres;Port=5432;Database=devicesdb;Username=devices_app;Password=${DEVICES_APP_PASSWORD:-devices_app};Maximum Pool Size=50
+  Database__MigrateOnStartup: "false"
+  OpenApi__Enabled: "true"
+  Logging__Console__FormatterName: json
+  # Per client IP and replica. Set RATE_LIMIT_PERMITS=0 when running load tests from a single machine.
+  Traffic__RateLimitPermits: ${RATE_LIMIT_PERMITS:-300}
 
 services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: devicesdb
-      POSTGRES_USER: devices
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devices}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DEVICES_OWNER_PASSWORD: ${DEVICES_OWNER_PASSWORD:-devices_owner}
+      DEVICES_APP_PASSWORD: ${DEVICES_APP_PASSWORD:-devices_app}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U devices -d devicesdb"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d devicesdb"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
     restart: unless-stopped
+
+  # Applies schema migrations once, as the schema owner, then exits. The API never runs DDL.
+  migrator:
+    build:
+      context: .
+      target: migrator
+    image: devices-api-migrator:local
+    command: ["--connection", "Host=postgres;Port=5432;Database=devicesdb;Username=devices_owner;Password=${DEVICES_OWNER_PASSWORD:-devices_owner}"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   api:
     build:
       context: .
-      dockerfile: Dockerfile
+      target: runtime
     image: devices-api:local
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
-      ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__DevicesDb: Host=postgres;Port=5432;Database=devicesdb;Username=devices;Password=${POSTGRES_PASSWORD:-devices}
-      # Convenient for local runs; in production prefer a dedicated migration step (see README).
-      Database__MigrateOnStartup: "true"
-      Logging__Console__FormatterName: json
+      <<: *api-environment
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
     restart: unless-stopped
 
 volumes:

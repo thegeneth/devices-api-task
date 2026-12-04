@@ -78,6 +78,8 @@ public sealed class DevicesApiFactory : WebApplicationFactory<Program>, IAsyncLi
         builder.UseSetting("ConnectionStrings:DevicesDb", _connectionString);
         builder.UseSetting("Database:MigrateOnStartup", "true");
         builder.UseSetting("OpenApi:Enabled", "true");
+        // The in-memory test server has no client IP: every test would share one rate-limit bucket.
+        builder.UseSetting("Traffic:RateLimitPermits", "0");
     }
 
     public new async Task DisposeAsync()

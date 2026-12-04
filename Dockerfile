@@ -6,8 +6,9 @@ WORKDIR /source
 
 # Restore first (cached layer as long as project files do not change).
 COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY .config/dotnet-tools.json .config/
 COPY src/DevicesApi/DevicesApi.csproj src/DevicesApi/
-RUN dotnet restore src/DevicesApi/DevicesApi.csproj
+RUN dotnet restore src/DevicesApi/DevicesApi.csproj && dotnet tool restore
 
 COPY .editorconfig ./
 COPY src/ src/
@@ -17,7 +18,22 @@ RUN dotnet publish src/DevicesApi/DevicesApi.csproj \
     --output /app \
     /p:UseAppHost=false
 
-# ---- Runtime stage ----------------------------------------------------------
+# ---- Migration bundle -------------------------------------------------------
+# Self-contained executable that applies pending EF Core migrations and exits.
+FROM build AS bundle
+RUN dotnet ef migrations bundle \
+    --project src/DevicesApi/DevicesApi.csproj \
+    --configuration Release \
+    --self-contained --target-runtime linux-x64 \
+    --output /bundle/efbundle
+
+FROM mcr.microsoft.com/dotnet/runtime-deps:9.0-noble-chiseled AS migrator
+WORKDIR /bundle
+COPY --from=bundle /bundle/efbundle .
+USER $APP_UID
+ENTRYPOINT ["./efbundle"]
+
+# ---- Runtime stage (default target) -----------------------------------------
 # Chiseled image: no shell or package manager, runs as non-root by default.
 FROM mcr.microsoft.com/dotnet/aspnet:9.0-noble-chiseled AS runtime
 WORKDIR /app
