@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Coverage settings: generated EF Core migrations and the composition root are excluded. -->
+<!-- Coverage settings: generated code (EF Core migrations, source generators) and tooling-only types are excluded. -->
 <RunSettings>
   <DataCollectionRunSettings>
     <DataCollectors>
@@ -7,7 +7,7 @@
         <Configuration>
           <Format>cobertura</Format>
           <Include>[DevicesApi]*</Include>
-          <ExcludeByFile>**/Migrations/*.cs</ExcludeByFile>
+          <ExcludeByFile>**/Migrations/*.cs,**/obj/**/*.cs</ExcludeByFile>
           <ExcludeByAttribute>GeneratedCodeAttribute,CompilerGeneratedAttribute,ExcludeFromCodeCoverageAttribute</ExcludeByAttribute>
         </Configuration>
       </DataCollector>

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 
 namespace DevicesApi.IntegrationTests;
 
@@ -41,5 +43,19 @@ public class PlatformTests(DevicesApiFactory factory) : ApiTestBase(factory)
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         response.Content.Headers.ContentType!.MediaType.ShouldBe("application/problem+json");
+    }
+
+    [Fact]
+    public async Task Problem_trace_id_is_the_w3c_trace_id_of_the_request()
+    {
+        const string traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        var request = new HttpRequestMessage(HttpMethod.Get, $"{Url}/{Guid.CreateVersion7()}");
+        request.Headers.Add("traceparent", $"00-{traceId}-00f067aa0ba902b7-01");
+
+        var response = await Client.SendAsync(request);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        problem.GetProperty("traceId").GetString().ShouldBe(traceId);
     }
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -8,6 +9,7 @@ namespace DevicesApi.Infrastructure.Persistence;
 /// independent of the application's startup and configuration; bundles receive the real connection
 /// string through <c>--connection</c>.
 /// </summary>
+[ExcludeFromCodeCoverage(Justification = "Invoked only by the EF Core command-line tools.")]
 internal sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
 {
     public AppDbContext CreateDbContext(string[] args)
